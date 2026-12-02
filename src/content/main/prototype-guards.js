@@ -6,8 +6,9 @@ export function installPrototypeGuards({
   reportUnblocked,
 }) {
   function isProtectedPasteEvent(e) {
-    if (!e || !e.isTrusted) return false;
-    const type = e.type;
+    // WebIDL brand check: returns null for fake plain objects and Object.create(realEvent)
+    const type = natives.getEventType(e);
+    if (!type || e.isTrusted !== true) return false;
     if (type === 'paste') return Boolean(targetResolver.getEditableTarget(e, true));
     if (type === 'beforeinput') {
       const it = natives.getRealInputType(e);
@@ -27,35 +28,37 @@ export function installPrototypeGuards({
 
   Event.prototype.preventDefault = function preventDefault() {
     if (state.enabled && isProtectedPasteEvent(this)) {
-      reportUnblocked('preventDefault-' + this.type, targetResolver.getEditableTarget(this, true));
+      const type = natives.getEventType(this);
+      reportUnblocked('preventDefault-' + type, targetResolver.getEditableTarget(this, true));
       return;
     }
-    return natives.preventDefault.call(this);
+    return natives.preventDefault(this);
   };
 
   if (natives.returnValueDesc && natives.returnValueDesc.configurable) {
-    Object.defineProperty(Event.prototype, 'returnValue', {
+    natives.defineProperty(Event.prototype, 'returnValue', {
       configurable: true,
       enumerable: natives.returnValueDesc.enumerable,
       get() {
-        return natives.returnValueDesc.get.call(this);
+        return natives.getEventReturnValue(this);
       },
       set(val) {
         if (state.enabled && !val && isProtectedPasteEvent(this)) {
-          reportUnblocked('returnValue-' + this.type, targetResolver.getEditableTarget(this, true));
+          const type = natives.getEventType(this);
+          reportUnblocked('returnValue-' + type, targetResolver.getEditableTarget(this, true));
           return;
         }
-        return natives.returnValueDesc.set.call(this, val);
+        return natives.setEventReturnValue(this, val);
       },
     });
   }
 
   if (natives.inputTypeDesc && natives.inputTypeDesc.get && natives.inputTypeDesc.configurable) {
-    Object.defineProperty(InputEvent.prototype, 'inputType', {
+    natives.defineProperty(InputEvent.prototype, 'inputType', {
       configurable: true,
       enumerable: natives.inputTypeDesc.enumerable,
       get() {
-        const real = natives.inputTypeDesc.get.call(this);
+        const real = natives.getRealInputType(this);
         if (
           state.enabled &&
           (real === 'insertFromPaste' || real === 'insertFromPasteAsQuotation') &&

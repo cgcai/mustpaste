@@ -13,6 +13,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import os
 import pathlib
@@ -22,6 +23,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -29,16 +31,62 @@ SRC_DIR = ROOT_DIR / "src"
 TOOLS_DIR = ROOT_DIR / ".tools" / "esbuild"
 ESBUILD_VERSION = "0.25.2"
 
-PLATFORM_PACKAGES: dict[tuple[str, str], tuple[str, str]] = {
-    ("win32", "amd64"): ("win32-x64", "package/esbuild.exe"),
-    ("win32", "x86_64"): ("win32-x64", "package/esbuild.exe"),
-    ("win32", "arm64"): ("win32-arm64", "package/esbuild.exe"),
-    ("darwin", "arm64"): ("darwin-arm64", "package/bin/esbuild"),
-    ("darwin", "x86_64"): ("darwin-x64", "package/bin/esbuild"),
-    ("linux", "x86_64"): ("linux-x64", "package/bin/esbuild"),
-    ("linux", "amd64"): ("linux-x64", "package/bin/esbuild"),
-    ("linux", "aarch64"): ("linux-arm64", "package/bin/esbuild"),
-    ("linux", "arm64"): ("linux-arm64", "package/bin/esbuild"),
+# Pinned (pkg_name, member_path, tgz_sha256, bin_sha256) for esbuild 0.25.2
+PLATFORM_PACKAGES: dict[tuple[str, str], tuple[str, str, str, str]] = {
+    ("win32", "amd64"): (
+        "win32-x64",
+        "package/esbuild.exe",
+        "c4d5fd874a44782032fc3bf5fe77d9cce5d8c5b1de51d9ae8ee68b40c2fc1ed2",
+        "09a7a102650362264c1d3b846081824260e634c39035fcd1284e879e60f51650",
+    ),
+    ("win32", "x86_64"): (
+        "win32-x64",
+        "package/esbuild.exe",
+        "c4d5fd874a44782032fc3bf5fe77d9cce5d8c5b1de51d9ae8ee68b40c2fc1ed2",
+        "09a7a102650362264c1d3b846081824260e634c39035fcd1284e879e60f51650",
+    ),
+    ("win32", "arm64"): (
+        "win32-arm64",
+        "package/esbuild.exe",
+        "cab0263ffb5cfc6b0609781ea0bf9565f0845c83802b86ab39e2107410911157",
+        "3f7ef62e4e828b09d41ac90d37a433f7b6aed2c4671e90e53f6098ff953ee119",
+    ),
+    ("darwin", "arm64"): (
+        "darwin-arm64",
+        "package/bin/esbuild",
+        "d51e19ba63fe86a6fb6b70596aa0ca32362676274a50cff6f4ef6e2de02f4e4a",
+        "7db69914016b5a2d636a0c1b84d72e409b43f375c466c939582571d748124ffe",
+    ),
+    ("darwin", "x86_64"): (
+        "darwin-x64",
+        "package/bin/esbuild",
+        "de2b564cb345ffaa6cd031a3c40920e8c3658a3321b25bf665355f44fff4a116",
+        "dc17df5514d69ff668e31c7d090a3ab31dc33e0322a25bf665355f44fff4a116",
+    ),
+    ("linux", "x86_64"): (
+        "linux-x64",
+        "package/bin/esbuild",
+        "52136a4b1f12f8b2567e0550b802f920593b012b22fec64f46c99df938466bba",
+        "ef55c8c042fca209344c409e456fa4e9064b40afd497193e0d773701c8357818",
+    ),
+    ("linux", "amd64"): (
+        "linux-x64",
+        "package/bin/esbuild",
+        "52136a4b1f12f8b2567e0550b802f920593b012b22fec64f46c99df938466bba",
+        "ef55c8c042fca209344c409e456fa4e9064b40afd497193e0d773701c8357818",
+    ),
+    ("linux", "aarch64"): (
+        "linux-arm64",
+        "package/bin/esbuild",
+        "87d512b94d322cc3f008dc4ec5d9d47e82001dbee692b825f332b157afdf0282",
+        "62e6010a04e1e6572d465b08b336109ba7782c8f6d8c9decd453860ecc30b2ad",
+    ),
+    ("linux", "arm64"): (
+        "linux-arm64",
+        "package/bin/esbuild",
+        "87d512b94d322cc3f008dc4ec5d9d47e82001dbee692b825f332b157afdf0282",
+        "62e6010a04e1e6572d465b08b336109ba7782c8f6d8c9decd453860ecc30b2ad",
+    ),
 }
 
 JS_ENTRYPOINTS = [
@@ -62,17 +110,32 @@ STATIC_FILES = [
 ]
 
 
+def verify_sha256(data: bytes | pathlib.Path, expected_hex: str, label: str) -> None:
+    """Verify SHA-256 checksum of bytes or a file on disk; raise RuntimeError on mismatch."""
+    h = hashlib.sha256()
+    if isinstance(data, pathlib.Path):
+        h.update(data.read_bytes())
+    else:
+        h.update(data)
+    actual = h.hexdigest().lower()
+    if actual != expected_hex.lower():
+        raise RuntimeError(
+            f"SHA-256 verification failed for {label}: expected {expected_hex}, got {actual}"
+        )
+
+
 def ensure_esbuild() -> pathlib.Path:
     arch = platform.machine().lower()
     key = (sys.platform, arch)
     if key not in PLATFORM_PACKAGES:
         raise RuntimeError(f"Unsupported platform for standalone esbuild: {key}")
 
-    pkg_name, member_path = PLATFORM_PACKAGES[key]
+    pkg_name, member_path, expected_tgz_sha256, expected_bin_sha256 = PLATFORM_PACKAGES[key]
     bin_name = "esbuild.exe" if sys.platform == "win32" else "esbuild"
     dest_dir = TOOLS_DIR / ESBUILD_VERSION
     dest_bin = dest_dir / bin_name
     if dest_bin.exists():
+        verify_sha256(dest_bin, expected_bin_sha256, f"cached {dest_bin}")
         return dest_bin
 
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -81,14 +144,27 @@ def ensure_esbuild() -> pathlib.Path:
     with urllib.request.urlopen(url, timeout=30) as resp:
         raw = resp.read()
 
+    verify_sha256(raw, expected_tgz_sha256, f"tarball {url}")
+
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
         extracted = tf.extractfile(member_path)
         if extracted is None:
             raise RuntimeError(f"Expected binary {member_path} not found in {url}")
-        dest_bin.write_bytes(extracted.read())
+        bin_bytes = extracted.read()
 
-    if sys.platform != "win32":
-        dest_bin.chmod(dest_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    verify_sha256(bin_bytes, expected_bin_sha256, f"extracted {member_path}")
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".esbuild-", dir=str(dest_dir))
+    tmp_path = pathlib.Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(bin_bytes)
+        if sys.platform != "win32":
+            tmp_path.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+        os.replace(tmp_path, dest_bin)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
     return dest_bin
 

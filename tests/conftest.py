@@ -147,9 +147,15 @@ def assert_not_injected(page: Page) -> None:
 
 
 def assert_injected(page: Page) -> None:
-    """Assert MustPaste MAIN world script IS installed on `page`."""
-    installed = page.evaluate("() => window[Symbol.for('mustpaste.installed.v1')] === true")
-    assert installed is True, "Expected MustPaste MAIN script to be injected!"
+    """Assert MustPaste MAIN world script IS installed on `page` (without relying on a global Symbol)."""
+    diag = page.evaluate(
+        """() => ({
+            sentinelAbsent: window[Symbol.for('mustpaste.installed.v1')] === undefined,
+            preventDefaultGuarded: !Event.prototype.preventDefault.toString().includes('[native code]'),
+        })"""
+    )
+    assert diag["sentinelAbsent"] is True, f"Global Symbol sentinel should not be exposed: {diag}"
+    assert diag["preventDefaultGuarded"] is True, f"Expected MustPaste MAIN script to be injected: {diag}"
 
 
 def open_suite_page(

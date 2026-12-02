@@ -5,6 +5,7 @@ import {
   findMatchingRules,
   generateUniqueRuleId,
   normalizeRuleRecord,
+  pickCanonicalRuleFields,
   stripDangerousKeys,
 } from '../../shared/rule-model.js';
 import { getEffectiveUrlForMatching, originFromUrl } from '../../shared/url-utils.js';
@@ -16,17 +17,61 @@ function sanitizeTag(raw) {
   return SAFE_TAG_RE.test(s) ? s : 'INPUT';
 }
 
+function resolveAuthoritativeFrameUrl(msg, sender) {
+  const senderUrl = (sender && typeof sender.url === 'string' && sender.url) || '';
+  if (
+    senderUrl &&
+    msg &&
+    typeof msg.frameUrl === 'string' &&
+    msg.frameUrl &&
+    originFromUrl(msg.frameUrl) &&
+    originFromUrl(msg.frameUrl) === originFromUrl(senderUrl)
+  ) {
+    return msg.frameUrl;
+  }
+  return senderUrl;
+}
+
 export function createRuleService({
   rulesStore,
   tabStatsStore,
   scriptRegistrar,
   badgeController,
 }) {
+  // H3 Security Fix: Per-tab sliding-window rate limiter across ALL frames in a tab
+  const tabTelemetryWindows = new Map();
+  function allowTabTelemetry(tabId) {
+    const key = tabId === null ? '__no_tab__' : String(tabId);
+    const now = Date.now();
+    let stamps = tabTelemetryWindows.get(key);
+    if (!stamps) {
+      stamps = [];
+      tabTelemetryWindows.set(key, stamps);
+    }
+    while (stamps.length > 0 && now - stamps[0] > 1000) {
+      stamps.shift();
+    }
+    if (stamps.length >= LIMITS.MAX_TELEMETRY_PER_SEC) {
+      return false;
+    }
+    stamps.push(now);
+    if (tabTelemetryWindows.size > 200) {
+      for (const [k, arr] of tabTelemetryWindows.entries()) {
+        if (arr.length === 0 || now - arr[arr.length - 1] > 5000) {
+          tabTelemetryWindows.delete(k);
+        }
+      }
+    }
+    return true;
+  }
+
   async function handleFrameReady(msg, sender) {
     const tabId = sender.tab && typeof sender.tab.id === 'number' ? sender.tab.id : null;
-    if (msg.isTopFrame && tabId !== null) {
-      const url = (sender.tab && sender.tab.url) || msg.frameUrl || '';
-      const origin = msg.frameOrigin || originFromUrl(url);
+    // M1 Security Fix: Trust Chrome's authoritative sender.frameId === 0, not msg.isTopFrame
+    const isTopFrame = sender.frameId === 0;
+    if (isTopFrame && tabId !== null) {
+      const url = (sender.tab && sender.tab.url) || sender.url || '';
+      const origin = originFromUrl(url);
       await tabStatsStore.resetTabState(tabId, { url, origin });
 
       if (url) {
@@ -54,9 +99,10 @@ export function createRuleService({
 
   async function getEffectiveState(msg, sender) {
     const settings = await rulesStore.getSettings();
-    const frameUrl = msg.frameUrl || sender.url || '';
+    const frameUrl = resolveAuthoritativeFrameUrl(msg, sender);
+    const senderOrigin = (sender && typeof sender.origin === 'string' && sender.origin) || '';
     const tabUrl = (sender.tab && sender.tab.url) || '';
-    const targetUrl = getEffectiveUrlForMatching(frameUrl, tabUrl);
+    const targetUrl = getEffectiveUrlForMatching(frameUrl, tabUrl, senderOrigin);
     const matches = findMatchingRules(targetUrl, settings.rules).length > 0;
     return {
       enabled: settings.globalEnabled && matches,
@@ -68,16 +114,20 @@ export function createRuleService({
     if (typeof msg.technique !== 'string' || !ALLOWED_TECHNIQUES.has(msg.technique)) {
       return { ok: false, error: 'invalid_technique' };
     }
-    const safeTag = sanitizeTag(msg.tag);
     const tabId = sender.tab && typeof sender.tab.id === 'number' ? sender.tab.id : null;
-    const frameUrl = msg.frameUrl || sender.url || '';
+    if (!allowTabTelemetry(tabId)) {
+      return { ok: false, error: 'rate_limited' };
+    }
+    const safeTag = sanitizeTag(msg.tag);
+    const frameUrl = resolveAuthoritativeFrameUrl(msg, sender);
+    const senderOrigin = (sender && typeof sender.origin === 'string' && sender.origin) || '';
     const tabUrl = (sender.tab && sender.tab.url) || '';
-    const matchUrl = getEffectiveUrlForMatching(frameUrl, tabUrl);
+    const matchUrl = getEffectiveUrlForMatching(frameUrl, tabUrl, senderOrigin);
 
     if (tabId !== null) {
       await tabStatsStore.recordTabEvent(tabId, {
         url: tabUrl || frameUrl || '',
-        frameOrigin: msg.frameOrigin || '',
+        frameOrigin: senderOrigin || originFromUrl(frameUrl) || '',
         technique: msg.technique,
         tag: safeTag,
       });
@@ -337,7 +387,11 @@ export function createRuleService({
   }
 
   async function enableMatchingForTab(msg) {
-    const targetUrl = String(msg.url || '');
+    const liveTabUrl =
+      typeof msg.tabId === 'number' && msg.tabId >= 0
+        ? await tabStatsStore.getTabUrl(msg.tabId)
+        : '';
+    const targetUrl = liveTabUrl || String(msg.url || '');
     const outcome = await rulesStore.mutateRules((rules) => {
       const allMatching = findAllMatchingRules(targetUrl, rules);
       if (allMatching.length > 0) {
@@ -376,8 +430,8 @@ export function createRuleService({
     }
 
     await scriptRegistrar.syncRegisteredContentScripts();
-    if (typeof msg.tabId === 'number' && msg.tabId >= 0 && targetUrl) {
-      await scriptRegistrar.injectIntoMatchingTab(msg.tabId, targetUrl);
+    if (typeof msg.tabId === 'number' && msg.tabId >= 0) {
+      await scriptRegistrar.injectIntoMatchingTab(msg.tabId);
     }
     await badgeController.refreshAllBadges();
     return { ok: true };
@@ -456,11 +510,12 @@ export function createRuleService({
     let skipped = 0;
     const validIncoming = [];
     for (const raw of payload.rules) {
-      if (!raw || typeof raw !== 'object' || typeof raw.pattern !== 'string') {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.pattern !== 'string') {
         skipped += 1;
         continue;
       }
-      const clean = stripDangerousKeys(raw);
+      // M2 Security Fix: Recursively strip dangerous keys and drop ALL arbitrary extra fields on import
+      const clean = pickCanonicalRuleFields(stripDangerousKeys(raw));
       const normPat = normalizeRulePattern(clean.pattern);
       if (!normPat.ok) {
         skipped += 1;
@@ -480,8 +535,14 @@ export function createRuleService({
       (existingRules, settings) => {
         if (mode === 'replace') {
           const deduped = new Map();
+          const usedIds = new Set();
           for (const inc of validIncoming) {
-            deduped.set(inc.pattern, inc);
+            let entry = inc;
+            if (usedIds.has(entry.id)) {
+              entry = normalizeRuleRecord({ ...entry, id: generateUniqueRuleId() });
+            }
+            usedIds.add(entry.id);
+            deduped.set(entry.pattern, entry);
           }
           const next = Array.from(deduped.values());
           added = next.length;
@@ -495,7 +556,7 @@ export function createRuleService({
           };
         }
 
-        // Merge mode (non-destructive): never squashes existing rules or stats
+        // Merge mode (non-destructive): never squashes existing rules or stats, never copies arbitrary keys
         const byPattern = new Map(existingRules.map((r) => [r.pattern, r]));
         const usedIds = new Set(existingRules.map((r) => r.id));
 
@@ -503,7 +564,6 @@ export function createRuleService({
           const prev = byPattern.get(inc.pattern);
           if (prev) {
             byPattern.set(inc.pattern, {
-              ...inc,
               ...prev,
               note: inc.note || prev.note,
               neutralizedCount: Math.max(prev.neutralizedCount, inc.neutralizedCount),

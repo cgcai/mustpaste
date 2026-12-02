@@ -36,36 +36,70 @@ function stripPort(hostPort) {
 }
 
 /**
- * Linear-time O(N + M) wildcard glob matcher ('*' matches 0+ chars).
- * Zero RegExp compilation -> 100% immune to catastrophic backtracking (ReDoS).
+ * KMP substring search within text[start..end) in guaranteed O(len + needle.length) worst-case time.
  */
-export function globMatch(pattern, text) {
-  let pi = 0;
-  let ti = 0;
-  let starIdx = -1;
-  let matchIdx = 0;
+function kmpIndexOf(text, needle, start, end) {
+  const m = needle.length;
+  if (m === 0) return start;
+  if (end - start < m) return -1;
 
-  while (ti < text.length) {
-    if (pi < pattern.length && pattern[pi] === text[ti]) {
-      pi += 1;
-      ti += 1;
-    } else if (pi < pattern.length && pattern[pi] === '*') {
-      starIdx = pi;
-      matchIdx = ti;
-      pi += 1;
-    } else if (starIdx !== -1) {
-      pi = starIdx + 1;
-      matchIdx += 1;
-      ti = matchIdx;
+  const lps = new Int32Array(m);
+  for (let i = 1, len = 0; i < m; ) {
+    if (needle.charCodeAt(i) === needle.charCodeAt(len)) {
+      len += 1;
+      lps[i] = len;
+      i += 1;
+    } else if (len > 0) {
+      len = lps[len - 1];
     } else {
-      return false;
+      lps[i] = 0;
+      i += 1;
     }
   }
 
-  while (pi < pattern.length && pattern[pi] === '*') {
-    pi += 1;
+  for (let i = start, j = 0; i < end; ) {
+    if (text.charCodeAt(i) === needle.charCodeAt(j)) {
+      i += 1;
+      j += 1;
+      if (j === m) return i - m;
+    } else if (j > 0) {
+      j = lps[j - 1];
+    } else {
+      i += 1;
+    }
   }
-  return pi === pattern.length;
+  return -1;
+}
+
+/**
+ * Strict worst-case O(N + M) wildcard glob matcher ('*' matches 0+ chars).
+ * Uses KMP-backed literal-segment matching -> zero RegExp, zero backtracking,
+ * immune to both exponential ReDoS and quadratic worst-case glob inputs.
+ */
+export function globMatch(pattern, text) {
+  const segs = pattern.split('*');
+  if (segs.length === 1) {
+    return pattern === text;
+  }
+
+  const first = segs[0];
+  if (first.length > 0 && !text.startsWith(first)) return false;
+  let pos = first.length;
+
+  const last = segs[segs.length - 1];
+  const endLimit = text.length - last.length;
+  if (endLimit < pos) return false;
+  if (last.length > 0 && !text.endsWith(last)) return false;
+
+  for (let s = 1; s < segs.length - 1; s++) {
+    const seg = segs[s];
+    if (seg.length === 0) continue;
+    const found = kmpIndexOf(text, seg, pos, endLimit);
+    if (found === -1) return false;
+    pos = found + seg.length;
+  }
+
+  return true;
 }
 
 export function normalizeRulePattern(rawInput) {
@@ -84,6 +118,12 @@ export function normalizeRulePattern(rawInput) {
   }
   if (/\s/.test(trimmed)) {
     return { ok: false, error: 'Rule cannot contain whitespace.' };
+  }
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) {
+    return { ok: false, error: 'Rule cannot contain control characters.' };
+  }
+  if (trimmed.includes('#')) {
+    return { ok: false, error: 'Rule cannot contain URL hash fragments (#).' };
   }
   if (trimmed === '<all_urls>') {
     return { ok: true, pattern: '<all_urls>' };

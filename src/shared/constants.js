@@ -39,6 +39,9 @@ export const LIMITS = Object.freeze({
   MAX_NOTE_LENGTH: 200,
   MAX_RULES: 2000,
   MAX_TELEMETRY_PER_SEC: 20,
+  MAX_IMPORT_FILE_BYTES: 2 * 1024 * 1024,
+  MAX_EXTRA_FIELDS_BYTES: 1024,
+  MAX_SYNC_ITEMS: 512,
 });
 
 export const MSG = Object.freeze({

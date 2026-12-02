@@ -13,12 +13,12 @@ const NON_EDITABLE_INPUT_TYPES = new Set([
 
 export function createTargetResolver(natives) {
   // Private WeakMap preserves host.shadowRoot === null for closed shadow roots
-  const shadowRootMap = new WeakMap();
+  const shadowRootMap = new natives.WeakMapCtor();
   if (natives.attachShadow) {
     Element.prototype.attachShadow = function attachShadow(init) {
-      const root = natives.attachShadow.call(this, init);
+      const root = natives.attachShadow(this, init);
       try {
-        shadowRootMap.set(this, root);
+        natives.weakMapSet(shadowRootMap, this, root);
       } catch (_) {}
       return root;
     };
@@ -26,11 +26,11 @@ export function createTargetResolver(natives) {
 
   function isEditableElement(el) {
     if (!el || typeof el !== 'object') return false;
-    if (el instanceof HTMLTextAreaElement) return true;
-    if (el instanceof HTMLInputElement) {
-      return !NON_EDITABLE_INPUT_TYPES.has(natives.getInputType(el));
+    if (natives.isHTMLTextAreaElement(el)) return true;
+    if (natives.isHTMLInputElement(el)) {
+      return !natives.setHas(NON_EDITABLE_INPUT_TYPES, natives.getInputType(el));
     }
-    if (el instanceof HTMLElement && natives.getIsContentEditable(el)) return true;
+    if (natives.isHTMLElement(el) && natives.getIsContentEditable(el)) return true;
     return false;
   }
 
@@ -39,7 +39,7 @@ export function createTargetResolver(natives) {
     let guard = 0;
     while (cur && guard < 20) {
       guard += 1;
-      const sr = cur.shadowRoot || shadowRootMap.get(cur);
+      const sr = natives.getShadowRoot(cur) || natives.weakMapGet(shadowRootMap, cur);
       const next = sr ? natives.getActiveElement(sr) : null;
       if (next && next !== cur) {
         cur = next;
@@ -51,27 +51,29 @@ export function createTargetResolver(natives) {
   }
 
   function isDeclarativeClosedShadowHost(el) {
-    if (!(el instanceof Element)) return false;
-    if (el === document.body || el === document.documentElement) return false;
+    if (!natives.isElement(el)) return false;
+    if (el === natives.getDocBody(document) || el === natives.getDocElement(document)) return false;
     if (isEditableElement(el)) return false;
     if (el !== natives.getActiveElement(document)) return false;
-    return natives.getTagName(el).includes('-') || el.tabIndex < 0;
+    return natives.strIncludes(natives.getTagName(el), '-') || natives.getTabIndex(el) < 0;
   }
 
   function getEditableTarget(event, allowShadowHost) {
     let path = [];
     if (event) {
       try {
-        path = natives.composedPath.call(event) || [];
+        path = natives.composedPath(event) || [];
       } catch (_) {
-        path = event.target ? [event.target] : [];
+        // Brand-check failed (non-Event object): never fall back to untrusted event.target
+        return null;
       }
     }
 
-    for (const node of path) {
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i];
       if (isEditableElement(node)) return node;
-      if (node instanceof Element) {
-        const sr = node.shadowRoot || shadowRootMap.get(node);
+      if (natives.isElement(node)) {
+        const sr = natives.getShadowRoot(node) || natives.weakMapGet(shadowRootMap, node);
         if (sr) {
           const inner = getDeepActiveElement(sr);
           if (isEditableElement(inner)) return inner;
@@ -82,8 +84,8 @@ export function createTargetResolver(natives) {
     const deepActive = getDeepActiveElement(document);
     if (isEditableElement(deepActive)) return deepActive;
 
-    if (document.designMode === 'on') {
-      return document.body || document.documentElement;
+    if (natives.getDocDesignMode(document) === 'on') {
+      return natives.getDocBody(document) || natives.getDocElement(document);
     }
 
     if (allowShadowHost && path.length > 0 && isDeclarativeClosedShadowHost(path[0])) {

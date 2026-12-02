@@ -1,12 +1,14 @@
 import { STORAGE_KEYS } from '../shared/constants.js';
 import { formatRelativeTime } from '../shared/format.js';
-import { defaultRuleForUrl, normalizeRulePattern, urlMatchesPattern } from '../shared/patterns.js';
+import { defaultRuleForUrl, globMatch, normalizeRulePattern, urlMatchesPattern } from '../shared/patterns.js';
 import {
+  didActiveRuleDefinitionsChange,
   findAllMatchingRules,
   findMatchingRules,
   getRuleUsageStatus,
   normalizeRuleRecord,
 } from '../shared/rule-model.js';
+import { getEffectiveUrlForMatching } from '../shared/url-utils.js';
 import { createRouterMessageHandler } from './wiring.js';
 
 // Expose pure domain helpers on service worker global for direct unit/E2E verification
@@ -14,6 +16,8 @@ self.MustPasteRules = {
   normalizeRulePattern,
   defaultRuleForUrl,
   urlMatchesPattern,
+  globMatch,
+  getEffectiveUrlForMatching,
   normalizeRuleRecord,
   findMatchingRules,
   findAllMatchingRules,
@@ -47,10 +51,13 @@ chrome.runtime.onStartup.addListener(async () => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (
-    area === 'local' &&
-    (changes[STORAGE_KEYS.GLOBAL_ENABLED] || changes[STORAGE_KEYS.RULES])
-  ) {
+  if (area !== 'local') return;
+  const globalChanged = Boolean(changes[STORAGE_KEYS.GLOBAL_ENABLED]);
+  const rulesChange = changes[STORAGE_KEYS.RULES];
+  const defsChanged =
+    Boolean(rulesChange) &&
+    didActiveRuleDefinitionsChange(rulesChange.oldValue, rulesChange.newValue);
+  if (globalChanged || defsChanged) {
     rulesStore
       .ensureInitialized()
       .then(() => scriptRegistrar.syncRegisteredContentScripts())

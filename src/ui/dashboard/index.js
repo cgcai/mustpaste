@@ -1,4 +1,4 @@
-import { MSG, STORAGE_KEYS } from '../../shared/constants.js';
+import { LIMITS, MSG, STORAGE_KEYS } from '../../shared/constants.js';
 import { normalizeRulePattern } from '../../shared/patterns.js';
 import { sendRuntimeMessage } from '../shared/rpc.js';
 import { createKpiView } from './kpi-view.js';
@@ -87,7 +87,10 @@ function updateRulePreview() {
   const res = normalizeRulePattern(raw);
   if (res.ok) {
     rulePreviewEl.hidden = false;
-    rulePreviewEl.textContent = `Normalized: ${res.pattern}`;
+    const hadPort = /:(\d+)(?:\/|$)/.test(raw);
+    rulePreviewEl.textContent = hadPort
+      ? `Normalized: ${res.pattern} (matches all ports on this host)`
+      : `Normalized: ${res.pattern}`;
   } else {
     rulePreviewEl.hidden = true;
     rulePreviewEl.textContent = '';
@@ -221,6 +224,13 @@ importFileInput.addEventListener('change', async () => {
   const file = importFileInput.files && importFileInput.files[0];
   if (!file) return;
   showIoStatus('');
+  if (file.size > LIMITS.MAX_IMPORT_FILE_BYTES) {
+    showIoStatus(
+      `Import file is too large (max ${Math.floor(LIMITS.MAX_IMPORT_FILE_BYTES / (1024 * 1024))} MB).`,
+      true
+    );
+    return;
+  }
   try {
     const text = await file.text();
     const parsed = JSON.parse(text);

@@ -9,6 +9,32 @@ function sameSortedStrings(a, b) {
   return true;
 }
 
+function buildDesiredScripts(activePatterns) {
+  return [
+    {
+      id: SCRIPT_IDS.MAIN,
+      js: ['content-main.js'],
+      matches: activePatterns,
+      runAt: 'document_start',
+      world: 'MAIN',
+      allFrames: true,
+      matchOriginAsFallback: true,
+      persistAcrossSessions: true,
+    },
+    {
+      id: SCRIPT_IDS.BRIDGE,
+      js: ['content-bridge.js'],
+      css: ['content-style.css'],
+      matches: activePatterns,
+      runAt: 'document_start',
+      world: 'ISOLATED',
+      allFrames: true,
+      matchOriginAsFallback: true,
+      persistAcrossSessions: true,
+    },
+  ];
+}
+
 export function createScriptRegistrar(rulesStore) {
   let syncChain = Promise.resolve();
 
@@ -26,47 +52,40 @@ export function createScriptRegistrar(rulesStore) {
 
     const existing = await chrome.scripting.getRegisteredContentScripts();
     const existingIds = existing.map((s) => s.id);
+    const hasExactPair =
+      existing.length === 2 &&
+      existing.every((s) => s.id === SCRIPT_IDS.MAIN || s.id === SCRIPT_IDS.BRIDGE);
 
     // Skip churn if Chrome already has the exact desired script registration
     if (activePatterns.length === 0 && existingIds.length === 0) return;
     if (
       activePatterns.length > 0 &&
-      existing.length === 2 &&
-      existing.every((s) => s.id === SCRIPT_IDS.MAIN || s.id === SCRIPT_IDS.BRIDGE) &&
+      hasExactPair &&
       existing.every((s) => sameSortedStrings((s.matches || []).slice().sort(), activePatterns))
     ) {
+      return;
+    }
+
+    if (activePatterns.length === 0) {
+      if (existingIds.length > 0) {
+        await chrome.scripting.unregisterContentScripts({ ids: existingIds });
+      }
+      return;
+    }
+
+    const desired = buildDesiredScripts(activePatterns);
+
+    // M4 Security Fix: Use atomic updateContentScripts when both scripts are already registered
+    // so navigations never miss document_start and transient failures never wipe registrations.
+    if (hasExactPair && typeof chrome.scripting.updateContentScripts === 'function') {
+      await chrome.scripting.updateContentScripts(desired);
       return;
     }
 
     if (existingIds.length > 0) {
       await chrome.scripting.unregisterContentScripts({ ids: existingIds });
     }
-
-    if (activePatterns.length > 0) {
-      await chrome.scripting.registerContentScripts([
-        {
-          id: SCRIPT_IDS.MAIN,
-          js: ['content-main.js'],
-          matches: activePatterns,
-          runAt: 'document_start',
-          world: 'MAIN',
-          allFrames: true,
-          matchOriginAsFallback: true,
-          persistAcrossSessions: true,
-        },
-        {
-          id: SCRIPT_IDS.BRIDGE,
-          js: ['content-bridge.js'],
-          css: ['content-style.css'],
-          matches: activePatterns,
-          runAt: 'document_start',
-          world: 'ISOLATED',
-          allFrames: true,
-          matchOriginAsFallback: true,
-          persistAcrossSessions: true,
-        },
-      ]);
-    }
+    await chrome.scripting.registerContentScripts(desired);
   }
 
   function syncRegisteredContentScripts() {
@@ -76,13 +95,36 @@ export function createScriptRegistrar(rulesStore) {
     return syncChain;
   }
 
-  async function injectIntoMatchingTab(tabId, url) {
-    if (typeof tabId !== 'number' || tabId < 0 || !url) return;
+  async function injectIntoMatchingTab(tabId) {
+    if (typeof tabId !== 'number' || tabId < 0) return;
     const settings = await rulesStore.getSettings();
     if (!settings.globalEnabled) return;
-    if (findMatchingRules(url, settings.rules).length === 0) return;
+
+    // M1 Security Fix: Always re-fetch live tab URL immediately before injecting to prevent TOCTOU
+    let liveUrl = '';
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      liveUrl = (tab && tab.url) || '';
+    } catch (_) {
+      return;
+    }
+    if (!liveUrl || findMatchingRules(liveUrl, settings.rules).length === 0) return;
 
     try {
+      // H4 Security Fix: Atomic, unspoofable ISOLATED-world re-injection guard
+      const probe = await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [0] },
+        world: 'ISOLATED',
+        func: () => {
+          if (window.__mustPasteBridgeInstalled || window.__mustPasteInjecting) {
+            return true;
+          }
+          window.__mustPasteInjecting = true;
+          return false;
+        },
+      });
+      if (probe && probe[0] && probe[0].result === true) return;
+
       await chrome.scripting.executeScript({
         target: { tabId, frameIds: [0] },
         files: ['content-main.js'],
@@ -98,7 +140,16 @@ export function createScriptRegistrar(rulesStore) {
         files: ['content-style.css'],
       });
     } catch (_) {
-      // Restricted or closed tab
+      // Restricted/closed tab — clear pending flag if possible
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId, frameIds: [0] },
+          world: 'ISOLATED',
+          func: () => {
+            window.__mustPasteInjecting = false;
+          },
+        });
+      } catch (__) {}
     }
   }
 

@@ -1,34 +1,39 @@
-export function isKeyV(e) {
-  return (
-    e.code === 'KeyV' ||
-    (typeof e.key === 'string' && e.key.toLowerCase() === 'v') ||
-    e.keyCode === 86 ||
-    e.which === 86
-  );
-}
-
-export function isKeyInsert(e) {
-  return (
-    e.code === 'Insert' ||
-    e.key === 'Insert' ||
-    e.keyCode === 45 ||
-    e.which === 45
-  );
-}
-
 export function isModifierKey(key) {
   return key === 'Control' || key === 'Meta' || key === 'Shift';
 }
 
-export function isPasteShortcut(e) {
-  if (!e) return false;
-  // Ctrl+V or Ctrl+Shift+V (exclude AltGr where both ctrlKey and altKey are true)
-  if (e.ctrlKey && !e.altKey && !e.metaKey && isKeyV(e)) return true;
-  // macOS Cmd+V, Cmd+Shift+V, Cmd+Option+Shift+V
-  if (e.metaKey && !e.ctrlKey && (!e.altKey || e.shiftKey) && isKeyV(e)) return true;
-  // Shift+Insert
-  if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && isKeyInsert(e)) return true;
-  return false;
+export function createShortcutMatchers(natives) {
+  function isKeyV(e) {
+    const code = natives.getCode(e);
+    if (code === 'KeyV') return true;
+    const key = natives.getKey(e);
+    if (typeof key === 'string' && natives.strToLowerCase(key) === 'v') return true;
+    return natives.getKeyCode(e) === 86 || natives.getWhich(e) === 86;
+  }
+
+  function isKeyInsert(e) {
+    const code = natives.getCode(e);
+    if (code === 'Insert') return true;
+    if (natives.getKey(e) === 'Insert') return true;
+    return natives.getKeyCode(e) === 45 || natives.getWhich(e) === 45;
+  }
+
+  function isPasteShortcut(e) {
+    if (!e) return false;
+    const ctrl = natives.getCtrlKey(e);
+    const alt = natives.getAltKey(e);
+    const meta = natives.getMetaKey(e);
+    const shift = natives.getShiftKey(e);
+    // Ctrl+V or Ctrl+Shift+V (exclude AltGr where both ctrlKey and altKey are true)
+    if (ctrl && !alt && !meta && isKeyV(e)) return true;
+    // macOS Cmd+V, Cmd+Shift+V, Cmd+Option+Shift+V
+    if (meta && !ctrl && (!alt || shift) && isKeyV(e)) return true;
+    // Shift+Insert
+    if (shift && !ctrl && !alt && !meta && isKeyInsert(e)) return true;
+    return false;
+  }
+
+  return { isKeyV, isKeyInsert, isPasteShortcut };
 }
 
 export function createKeyboardGuard({
@@ -36,18 +41,20 @@ export function createKeyboardGuard({
   state,
   targetResolver,
   listenerTracker,
+  matchers,
   reportUnblocked,
 }) {
+  const { isKeyV, isKeyInsert, isPasteShortcut } = matchers;
   let modifierSnapshot = null;
   let lastPasteKey = null;
 
   function restoreIfSabotaged(snap) {
-    if (!state.enabled || !snap || !snap.el || !snap.el.isConnected) return false;
+    if (!state.enabled || !snap || !snap.el || !natives.getIsConnected(snap.el)) return false;
     const el = snap.el;
     const active = targetResolver.getDeepActiveElement(document);
     const wasBlurred =
       active !== el &&
-      (active === null || active === document.body || active === document.documentElement);
+      (active === null || active === natives.getDocBody(document) || active === natives.getDocElement(document));
     const becameRO = natives.isReadOnly(el);
     const becameDis = natives.isDisabled(el);
 
@@ -56,7 +63,7 @@ export function createKeyboardGuard({
       if (becameDis) natives.setDisabled(el, false);
       if (wasBlurred) {
         try {
-          natives.focus.call(el);
+          natives.focus(el);
         } catch (_) {}
       }
       if (!snap.sabotaged) {
@@ -68,108 +75,146 @@ export function createKeyboardGuard({
     return false;
   }
 
-  natives.addEventListener.call(window, 'pointerdown', () => {
-    modifierSnapshot = null;
-  }, true);
+  natives.addEventListener(
+    window,
+    'pointerdown',
+    () => {
+      modifierSnapshot = null;
+    },
+    true
+  );
 
-  natives.addEventListener.call(window, 'mousedown', () => {
-    modifierSnapshot = null;
-  }, true);
+  natives.addEventListener(
+    window,
+    'mousedown',
+    () => {
+      modifierSnapshot = null;
+    },
+    true
+  );
 
-  natives.addEventListener.call(window, 'focusin', (e) => {
-    if (modifierSnapshot && modifierSnapshot.el) {
-      const target = targetResolver.getEditableTarget(e, false);
-      if (target && target !== modifierSnapshot.el) {
-        modifierSnapshot = null;
+  natives.addEventListener(
+    window,
+    'focusin',
+    (e) => {
+      if (modifierSnapshot && modifierSnapshot.el) {
+        const target = targetResolver.getEditableTarget(e, false);
+        if (target && target !== modifierSnapshot.el) {
+          modifierSnapshot = null;
+        }
       }
-    }
-  }, true);
+    },
+    true
+  );
 
   // Capture-phase keydown
-  natives.addEventListener.call(window, 'keydown', (e) => {
-    if (!state.enabled || !e.isTrusted) return;
+  natives.addEventListener(
+    window,
+    'keydown',
+    (e) => {
+      if (!state.enabled || !natives.getEventType(e) || e.isTrusted !== true) return;
 
-    if (isModifierKey(e.key)) {
-      const el = targetResolver.getEditableTarget(e, false);
-      if (el && !natives.isReadOnly(el) && !natives.isDisabled(el)) {
-        const snap = { el, ts: natives.perfNow(), sabotaged: false };
-        modifierSnapshot = snap;
-        natives.queueMicrotask(() => {
-          if (modifierSnapshot === snap) restoreIfSabotaged(snap);
-        });
+      const key = natives.getKey(e);
+      if (isModifierKey(key)) {
+        const el = targetResolver.getEditableTarget(e, false);
+        if (el && !natives.isReadOnly(el) && !natives.isDisabled(el)) {
+          const snap = { el, ts: natives.perfNow(), sabotaged: false };
+          modifierSnapshot = snap;
+          natives.queueMicrotask(() => {
+            if (modifierSnapshot === snap) restoreIfSabotaged(snap);
+          });
+        }
+        return;
       }
-      return;
-    }
 
-    if (isPasteShortcut(e)) {
-      if (modifierSnapshot && natives.perfNow() - modifierSnapshot.ts < 5000) {
-        restoreIfSabotaged(modifierSnapshot);
-      }
-      const target =
-        targetResolver.getEditableTarget(e, true) ||
-        (modifierSnapshot && modifierSnapshot.sabotaged ? modifierSnapshot.el : null);
-      if (!target) return;
+      if (isPasteShortcut(e)) {
+        if (modifierSnapshot && natives.perfNow() - modifierSnapshot.ts < 5000) {
+          restoreIfSabotaged(modifierSnapshot);
+        }
+        const target =
+          targetResolver.getEditableTarget(e, true) ||
+          (modifierSnapshot && modifierSnapshot.sabotaged ? modifierSnapshot.el : null);
+        if (!target) return;
 
-      const path = natives.composedPath.call(e);
-      if (listenerTracker.hasPageListenerOnPath(path, ['keydown', 'keypress'])) {
-        reportUnblocked('keydown-shortcut', target);
+        // Stop propagation BEFORE telemetry checks to prevent page getter sabotage
+        natives.stopImmediatePropagation(e);
+        lastPasteKey = { target, ts: natives.perfNow() };
+
+        const path = natives.composedPath(e);
+        if (listenerTracker.hasPageListenerOnPath(path, ['keydown', 'keypress'])) {
+          reportUnblocked('keydown-shortcut', target);
+        }
       }
-      natives.stopImmediatePropagation.call(e);
-      lastPasteKey = { target, ts: natives.perfNow() };
-    }
-  }, true);
+    },
+    true
+  );
 
   // Bubble-phase keydown: immediately undo modifier sabotage synchronously before V arrives
-  natives.addEventListener.call(window, 'keydown', (e) => {
-    if (!state.enabled || !e.isTrusted) return;
-    if (isModifierKey(e.key) && modifierSnapshot) {
-      restoreIfSabotaged(modifierSnapshot);
-    }
-  }, false);
+  natives.addEventListener(
+    window,
+    'keydown',
+    (e) => {
+      if (!state.enabled || !natives.getEventType(e) || e.isTrusted !== true) return;
+      if (isModifierKey(natives.getKey(e)) && modifierSnapshot) {
+        restoreIfSabotaged(modifierSnapshot);
+      }
+    },
+    false
+  );
 
   // Capture-phase keypress
-  natives.addEventListener.call(window, 'keypress', (e) => {
-    if (!state.enabled || !e.isTrusted) return;
-    if (isPasteShortcut(e)) {
-      const target = targetResolver.getEditableTarget(e, true);
-      if (!target) return;
-      const path = natives.composedPath.call(e);
-      if (listenerTracker.hasPageListenerOnPath(path, ['keypress'])) {
-        reportUnblocked('keypress-shortcut', target);
+  natives.addEventListener(
+    window,
+    'keypress',
+    (e) => {
+      if (!state.enabled || !natives.getEventType(e) || e.isTrusted !== true) return;
+      if (isPasteShortcut(e)) {
+        const target = targetResolver.getEditableTarget(e, true);
+        if (!target) return;
+        natives.stopImmediatePropagation(e);
+        const path = natives.composedPath(e);
+        if (listenerTracker.hasPageListenerOnPath(path, ['keypress'])) {
+          reportUnblocked('keypress-shortcut', target);
+        }
       }
-      natives.stopImmediatePropagation.call(e);
-    }
-  }, true);
+    },
+    true
+  );
 
   // Capture-phase keyup (stops keyup value clearers)
-  natives.addEventListener.call(window, 'keyup', (e) => {
-    if (!state.enabled || !e.isTrusted) return;
+  natives.addEventListener(
+    window,
+    'keyup',
+    (e) => {
+      if (!state.enabled || !natives.getEventType(e) || e.isTrusted !== true) return;
 
-    if (
-      isPasteShortcut(e) ||
-      ((isKeyV(e) || isKeyInsert(e)) &&
-        lastPasteKey &&
-        natives.perfNow() - lastPasteKey.ts < 800)
-    ) {
-      const target =
-        targetResolver.getEditableTarget(e, true) || (lastPasteKey && lastPasteKey.target);
-      if (target) {
-        const path = natives.composedPath.call(e);
-        if (listenerTracker.hasPageListenerOnPath(path, ['keyup'])) {
-          reportUnblocked('keyup-clear-guard', target);
+      if (
+        isPasteShortcut(e) ||
+        ((isKeyV(e) || isKeyInsert(e)) &&
+          lastPasteKey &&
+          natives.perfNow() - lastPasteKey.ts < 800)
+      ) {
+        const target =
+          targetResolver.getEditableTarget(e, true) || (lastPasteKey && lastPasteKey.target);
+        if (target) {
+          natives.stopImmediatePropagation(e);
+          const path = natives.composedPath(e);
+          if (listenerTracker.hasPageListenerOnPath(path, ['keyup'])) {
+            reportUnblocked('keyup-clear-guard', target);
+          }
         }
-        natives.stopImmediatePropagation.call(e);
+        return;
       }
-      return;
-    }
 
-    if (isModifierKey(e.key) && modifierSnapshot) {
-      const snap = modifierSnapshot;
-      natives.queueMicrotask(() => {
-        if (modifierSnapshot === snap) modifierSnapshot = null;
-      });
-    }
-  }, true);
+      if (isModifierKey(natives.getKey(e)) && modifierSnapshot) {
+        const snap = modifierSnapshot;
+        natives.queueMicrotask(() => {
+          if (modifierSnapshot === snap) modifierSnapshot = null;
+        });
+      }
+    },
+    true
+  );
 
   return {
     getLastPasteKey: () => lastPasteKey,

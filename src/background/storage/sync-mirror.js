@@ -1,5 +1,9 @@
-import { SCHEMA_VERSION, STORAGE_KEYS } from '../../shared/constants.js';
+import { LIMITS, SCHEMA_VERSION, STORAGE_KEYS } from '../../shared/constants.js';
 import { normalizeRuleRecord } from '../../shared/rule-model.js';
+
+function clampChunkCount(val) {
+  return Math.min(LIMITS.MAX_SYNC_ITEMS, Math.floor(Math.max(0, Number(val) || 0)));
+}
 
 // Stay well below Chrome's 8,192-byte per-item chrome.storage.sync quota
 const MAX_CHUNK_BYTES = 5500;
@@ -50,7 +54,7 @@ export async function writeRulesToSync(rules, globalEnabled) {
     const chunks = chunkRules(compact);
     const prevMetaWrap = await chrome.storage.sync.get([STORAGE_KEYS.SYNC_META]);
     const prevMeta = prevMetaWrap[STORAGE_KEYS.SYNC_META];
-    const prevCount = prevMeta && Number(prevMeta.chunkCount) ? Number(prevMeta.chunkCount) : 0;
+    const prevCount = prevMeta ? clampChunkCount(prevMeta.chunkCount) : 0;
 
     const toSet = {
       [STORAGE_KEYS.SYNC_META]: {
@@ -88,7 +92,7 @@ export async function readRulesFromSync() {
     if (!meta || typeof meta !== 'object') {
       return { hasData: false, rules: [] };
     }
-    const count = Math.max(0, Number(meta.chunkCount) || 0);
+    const count = clampChunkCount(meta.chunkCount);
     if (count === 0) {
       return {
         hasData: true,
