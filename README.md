@@ -1,6 +1,6 @@
 # MustPaste
 
-**MustPaste** is an **opt-in** Manifest V3 Chrome extension that prevents websites matching your rules from blocking paste (`Ctrl+V`, `Cmd+V`, `Ctrl+Shift+V`, `Shift+Insert`, right-click Paste, and Edit → Paste) in web forms, paired with a comprehensive interactive + automated Playwright/Chromium validation suite covering **29 paste-blocking traps**, **6 non-interference regression checks**, **zero-injection opt-in guarantees**, and **upgrade/data-preservation tests**.
+**MustPaste** is an **opt-in** Manifest V3 Chrome extension that prevents websites matching your rules from blocking paste (`Ctrl+V`, `Cmd+V`, `Ctrl+Shift+V`, `Shift+Insert`, right-click Paste, and Edit → Paste) in web forms, paired with a comprehensive interactive + automated Playwright/Chromium validation suite covering **29 paste-blocking traps**, **6 non-interference regression checks**, **zero-injection opt-in guarantees**, **7 security hardening tests**, and **upgrade/data-preservation tests**.
 
 ---
 
@@ -85,6 +85,18 @@ uv run python scripts/build.py --out dist
 
 ---
 
+## Security Architecture
+
+Because MustPaste injects a `MAIN`-world content script into user-selected sensitive websites (banking, password managers, auth portals), the extension enforces defense-in-depth across every trust boundary:
+
+1. **Zero-`postMessage`, Nonce-Authenticated Bridge (`MAIN` ↔ `ISOLATED`)**: Eliminates `window.postMessage` completely. At `document_start`, the `ISOLATED` bridge generates a 128-bit cryptographic random nonce and performs an order-independent synchronous handshake via a transient attribute removed in `finally`. Config toggles (`mp_<nonce>_on`/`_off`) and telemetry (`mp_<nonce>_t_<technique>`) use unforgeable nonce-prefixed events with a 20/sec sliding-window rate limiter and strict technique/tag allowlists.
+2. **Plain-Text-Only `contenteditable` Paste (Sanitizer-Bypass XSS Defense)**: Intercepting `paste` on `contenteditable` targets calls `preventDefault()` and inserts `clipboardData.getData('text/plain')` via `execCommand('insertText')`, ensuring untrusted clipboard `text/html` (`<img onerror>`, `<a href="javascript:...">`) is never parsed into the DOM when site sanitizers are bypassed.
+3. **Strict Background Sender Authorization**: `src/background/router.js` separates content-script handlers (`FRAME_READY`, `GET_EFFECTIVE_STATE`, `PASTE_UNBLOCKED`) from privileged UI handlers (`ADD_RULE`, `UPDATE_RULE`, `REMOVE_RULE`, `IMPORT_DATA`, `EXPORT_DATA`, `SET_GLOBAL_ENABLED`, etc.) and requires `sender.id === chrome.runtime.id` plus an extension-origin `sender.url` (`chrome-extension://<id>/...`) for all privileged RPCs.
+4. **`isTrusted` Enforcement, Snapshotted Natives & Secret Zeroing**: Capture-phase paste/beforeinput/keydown/contextmenu guards reject untrusted synthetic events (`!e.isTrusted`). Native prototypes, getters, and constructors (`Event`, `InputEvent`, `KeyboardEvent`, `Promise`, `Array.from`, `performance.now`) are snapshotted at `document_start` before page JS runs, and pasted strings in reversion-fallback snapshots are explicitly zeroed on cleanup.
+5. **ReDoS, Prototype Pollution & Extension UI XSS Defenses**: URL path matching uses an `O(N + M)` two-pointer glob matcher instead of dynamic `RegExp`; JSON imports strip `__proto__`/`constructor`/`prototype` keys and enforce pattern/note/rule limits (`512` chars / `200` chars / `2000` rules); `src/ui/shared/dom.js` enforces an explicit safe-property allowlist (never `innerHTML`, `href`, `src`, or string `on*`); and `manifest.json` declares a strict `content_security_policy.extension_pages`.
+
+---
+
 ## Running the Test Suites
 
 ### 1. Automated Playwright + Pytest Validation Suite
@@ -97,13 +109,14 @@ uv run python scripts/build.py
 uv run pytest -v
 ```
 
-The automated suite launches real Chromium (`channel="chromium"`) against the **minified production build** and runs **77 tests** across 7 modules:
+The automated suite launches real Chromium (`channel="chromium"`) against the **minified production build** and runs **84 tests** across 8 modules:
 - **`tests/test_baseline_blocks.py`** (30 tests): Proves all 29 traps (`T01`–`T24b`) genuinely block real `Control+v` / `Shift+Insert` paste without MustPaste.
 - **`tests/test_opt_in_zero_injection.py`** (4 tests): Proves zero scripts are registered on default install, non-matching hosts (`127.0.0.2`) receive zero script/CSS injection, removing rules restores zero injection on reload, and rule normalization/validation works accurately.
 - **`tests/test_mustpaste_unblocks.py`** (29 tests): Proves every trap (`T01`–`T24b`) is defeated when opted in via a matching rule.
 - **`tests/test_no_regressions.py`** (6 tests): Proves normal typing, other shortcuts, phone masks, form events, cursor/selection paste, and global `document.body` paste remain intact.
 - **`tests/test_popup_and_settings.py`** (1 E2E flow): Proves the site-scoped popup (0-rule Dashboard button opening, matching rules, collision indicator, inline edit/delete, usage chips, Global Master Switch, Disable for site).
 - **`tests/test_dashboard.py`** (2 E2E flows): Proves the Rules Dashboard (KPIs, real per-rule usage tracking, add/edit/toggle/delete with stats preservation, search, filters, sorting, and URL Collision Tester).
+- **`tests/test_security_hardening.py`** (7 tests): Proves `contenteditable` HTML-paste XSS downgrade, untrusted synthetic event rejection, `postMessage` spoofing/flooding defense, background RPC sender-origin authorization, linear-time ReDoS-safe glob matching, prototype-pollution + Dashboard XSS import protection, and resilience against hijacked global event constructors.
 - **`tests/test_upgrade_preservation.py`** (5 tests): Proves `v0`/`v1` schema migrations + rolling backups, update preservation of rules & stats, `chrome.storage.sync` recovery after local storage wipe, and Dashboard Export/Import (Merge & Replace).
 
 ### 2. Interactive Browser Testbed

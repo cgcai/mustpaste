@@ -1,12 +1,20 @@
-import { SCHEMA_VERSION } from '../../shared/constants.js';
+import { ALLOWED_TECHNIQUES, LIMITS, SCHEMA_VERSION } from '../../shared/constants.js';
 import { defaultRuleForUrl, normalizeRulePattern } from '../../shared/patterns.js';
 import {
   findAllMatchingRules,
   findMatchingRules,
   generateUniqueRuleId,
   normalizeRuleRecord,
+  stripDangerousKeys,
 } from '../../shared/rule-model.js';
 import { getEffectiveUrlForMatching, originFromUrl } from '../../shared/url-utils.js';
+
+const SAFE_TAG_RE = /^[A-Z][A-Z0-9-]{0,24}$/;
+
+function sanitizeTag(raw) {
+  const s = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  return SAFE_TAG_RE.test(s) ? s : 'INPUT';
+}
 
 export function createRuleService({
   rulesStore,
@@ -57,6 +65,10 @@ export function createRuleService({
   }
 
   async function handlePasteUnblocked(msg, sender) {
+    if (typeof msg.technique !== 'string' || !ALLOWED_TECHNIQUES.has(msg.technique)) {
+      return { ok: false, error: 'invalid_technique' };
+    }
+    const safeTag = sanitizeTag(msg.tag);
     const tabId = sender.tab && typeof sender.tab.id === 'number' ? sender.tab.id : null;
     const frameUrl = msg.frameUrl || sender.url || '';
     const tabUrl = (sender.tab && sender.tab.url) || '';
@@ -67,7 +79,7 @@ export function createRuleService({
         url: tabUrl || frameUrl || '',
         frameOrigin: msg.frameOrigin || '',
         technique: msg.technique,
-        tag: msg.tag,
+        tag: safeTag,
       });
     }
 
@@ -174,7 +186,7 @@ export function createRuleService({
     if (!normalized.ok) {
       return { ok: false, error: normalized.error };
     }
-    const note = typeof msg.note === 'string' ? msg.note.trim() : '';
+    const note = typeof msg.note === 'string' ? msg.note.trim().slice(0, LIMITS.MAX_NOTE_LENGTH) : '';
 
     const outcome = await rulesStore.mutateRules((rules) => {
       const existingRule = rules.find((r) => r.pattern === normalized.pattern);
@@ -198,6 +210,14 @@ export function createRuleService({
           rules: rules.map((r) => (r.id === existingRule.id ? reactivated : r)),
           ok: true,
           rule: reactivated,
+        };
+      }
+      if (rules.length >= LIMITS.MAX_RULES) {
+        return {
+          changed: false,
+          rules,
+          ok: false,
+          error: `Maximum of ${LIMITS.MAX_RULES} rules reached.`,
         };
       }
       const now = Date.now();
@@ -252,7 +272,10 @@ export function createRuleService({
       const updated = {
         ...target,
         pattern: normalized.pattern,
-        note: msg.note !== undefined ? String(msg.note).trim() : target.note,
+        note:
+          msg.note !== undefined
+            ? String(msg.note).trim().slice(0, LIMITS.MAX_NOTE_LENGTH)
+            : target.note,
         enabled: msg.enabled !== undefined ? Boolean(msg.enabled) : target.enabled,
         updatedAt: Date.now(),
       };
@@ -329,6 +352,14 @@ export function createRuleService({
       }
       const suggested = defaultRuleForUrl(targetUrl);
       if (!suggested) return { changed: false, rules, ok: false, error: 'Unsupported URL.' };
+      if (rules.length >= LIMITS.MAX_RULES) {
+        return {
+          changed: false,
+          rules,
+          ok: false,
+          error: `Maximum of ${LIMITS.MAX_RULES} rules reached.`,
+        };
+      }
       const now = Date.now();
       const rule = normalizeRuleRecord({
         id: generateUniqueRuleId(),
@@ -415,6 +446,12 @@ export function createRuleService({
     if (!payload || typeof payload !== 'object' || !Array.isArray(payload.rules)) {
       return { ok: false, error: 'Invalid import file: expected a JSON object with a "rules" array.' };
     }
+    if (payload.rules.length > LIMITS.MAX_RULES) {
+      return {
+        ok: false,
+        error: `Import exceeds maximum of ${LIMITS.MAX_RULES} rules.`,
+      };
+    }
 
     let skipped = 0;
     const validIncoming = [];
@@ -423,12 +460,13 @@ export function createRuleService({
         skipped += 1;
         continue;
       }
-      const normPat = normalizeRulePattern(raw.pattern);
+      const clean = stripDangerousKeys(raw);
+      const normPat = normalizeRulePattern(clean.pattern);
       if (!normPat.ok) {
         skipped += 1;
         continue;
       }
-      validIncoming.push(normalizeRuleRecord({ ...raw, pattern: normPat.pattern }));
+      validIncoming.push(normalizeRuleRecord({ ...clean, pattern: normPat.pattern }));
     }
 
     if (validIncoming.length === 0 && payload.rules.length > 0) {
@@ -477,6 +515,10 @@ export function createRuleService({
             });
             updated += 1;
           } else {
+            if (byPattern.size >= LIMITS.MAX_RULES) {
+              skipped += 1;
+              continue;
+            }
             let toInsert = inc;
             if (usedIds.has(toInsert.id)) {
               toInsert = normalizeRuleRecord({ ...toInsert, id: generateUniqueRuleId() });

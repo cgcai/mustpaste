@@ -1,6 +1,26 @@
-import { BRIDGE_MSG, BRIDGE_SOURCE, MSG, STORAGE_KEYS } from '../../shared/constants.js';
+import {
+  ALLOWED_TECHNIQUES,
+  HANDSHAKE_ATTR,
+  HANDSHAKE_EVENT,
+  HANDSHAKE_READY_EVENT,
+  LIMITS,
+  MSG,
+  STORAGE_KEYS,
+} from '../../shared/constants.js';
 
 const SENTINEL = '__mustPasteBridgeInstalled';
+const SAFE_TAG_RE = /^[A-Z][A-Z0-9-]{0,24}$/;
+
+function generateNonceHex() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function sanitizeTag(rawTag) {
+  const upper = String(rawTag || '').toUpperCase();
+  return SAFE_TAG_RE.test(upper) ? upper : 'INPUT';
+}
 
 if (!window[SENTINEL]) {
   window[SENTINEL] = true;
@@ -21,7 +41,76 @@ if (!window[SENTINEL]) {
     }
   })();
 
+  const nonce = generateNonceHex();
+  let handshakeDone = false;
   let lastEnabled = true;
+
+  // Sliding-window rate limiter against telemetry flooding
+  const telemetryTimestamps = [];
+  function allowTelemetry() {
+    const now = Date.now();
+    while (telemetryTimestamps.length > 0 && now - telemetryTimestamps[0] > 1000) {
+      telemetryTimestamps.shift();
+    }
+    if (telemetryTimestamps.length >= LIMITS.MAX_TELEMETRY_PER_SEC) {
+      return false;
+    }
+    telemetryTimestamps.push(now);
+    return true;
+  }
+
+  function completeHandshake() {
+    if (handshakeDone) return true;
+    const root = document.documentElement;
+    if (!root) return false;
+    try {
+      root.setAttribute(HANDSHAKE_ATTR, nonce);
+      window.dispatchEvent(new Event(HANDSHAKE_EVENT));
+      // MAIN synchronously consumes and removes HANDSHAKE_ATTR if already listening
+      if (!root.hasAttribute(HANDSHAKE_ATTR)) {
+        handshakeDone = true;
+        window.removeEventListener(HANDSHAKE_READY_EVENT, onMainReady, true);
+      }
+    } finally {
+      root.removeAttribute(HANDSHAKE_ATTR);
+    }
+    return handshakeDone;
+  }
+
+  function onMainReady() {
+    if (handshakeDone) return;
+    completeHandshake();
+  }
+
+  window.addEventListener(HANDSHAKE_READY_EVENT, onMainReady, true);
+
+  // Register allowlisted, unforgeable synchronous telemetry listeners
+  for (const tech of ALLOWED_TECHNIQUES) {
+    window.addEventListener(
+      `mp_${nonce}_t_${tech}`,
+      () => {
+        if (!allowTelemetry()) return;
+        const activeTag = sanitizeTag(document.activeElement && document.activeElement.tagName);
+        try {
+          chrome.runtime.sendMessage(
+            {
+              type: MSG.PASTE_UNBLOCKED,
+              technique: tech,
+              tag: activeTag,
+              frameUrl,
+              frameOrigin,
+            },
+            () => {
+              void chrome.runtime.lastError;
+            }
+          );
+        } catch (_) {}
+      },
+      true
+    );
+  }
+
+  completeHandshake();
 
   function applyDisabledAttr(enabled) {
     const root = document.documentElement;
@@ -35,23 +124,22 @@ if (!window[SENTINEL]) {
 
   function pushConfigToMain(enabled) {
     lastEnabled = Boolean(enabled);
+    if (!handshakeDone) completeHandshake();
     applyDisabledAttr(lastEnabled);
     try {
-      window.postMessage(
-        {
-          source: BRIDGE_SOURCE.BRIDGE,
-          type: BRIDGE_MSG.SET_CONFIG,
-          enabled: lastEnabled,
-        },
-        '*'
-      );
+      window.dispatchEvent(new Event(`mp_${nonce}_${lastEnabled ? 'on' : 'off'}`));
     } catch (_) {}
   }
 
   document.addEventListener(
     'DOMContentLoaded',
     () => {
-      applyDisabledAttr(lastEnabled);
+      if (!handshakeDone) {
+        completeHandshake();
+        pushConfigToMain(lastEnabled);
+      } else {
+        applyDisabledAttr(lastEnabled);
+      }
     },
     { once: true }
   );
@@ -104,24 +192,4 @@ if (!window[SENTINEL]) {
       }
     });
   } catch (_) {}
-
-  window.addEventListener('message', (e) => {
-    if (e.source !== window || !e.data || typeof e.data !== 'object') return;
-    if (e.data.source === BRIDGE_SOURCE.MAIN && e.data.type === BRIDGE_MSG.PASTE_UNBLOCKED) {
-      try {
-        chrome.runtime.sendMessage(
-          {
-            type: MSG.PASTE_UNBLOCKED,
-            technique: e.data.technique || 'paste',
-            tag: e.data.tag || 'UNKNOWN',
-            frameUrl,
-            frameOrigin,
-          },
-          () => {
-            void chrome.runtime.lastError;
-          }
-        );
-      } catch (_) {}
-    }
-  });
 }

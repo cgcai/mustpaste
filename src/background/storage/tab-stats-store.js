@@ -1,5 +1,12 @@
-import { MAX_EVENTS_PER_TAB, STORAGE_KEYS } from '../../shared/constants.js';
+import { ALLOWED_TECHNIQUES, MAX_EVENTS_PER_TAB, STORAGE_KEYS } from '../../shared/constants.js';
 import { originFromUrl } from '../../shared/url-utils.js';
+
+const SAFE_TAG_RE = /^[A-Z][A-Z0-9-]{0,24}$/;
+
+function sanitizeTag(raw) {
+  const s = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  return SAFE_TAG_RE.test(s) ? s : 'INPUT';
+}
 
 export function createTabStatsStore() {
   async function getAllTabStates() {
@@ -43,10 +50,12 @@ export function createTabStatsStore() {
       events: [],
     };
     cur.count = (cur.count || 0) + 1;
+    const safeTechnique =
+      typeof technique === 'string' && ALLOWED_TECHNIQUES.has(technique) ? technique : 'paste';
     cur.events = [
       {
-        technique: String(technique || 'paste'),
-        tag: String(tag || 'INPUT'),
+        technique: safeTechnique,
+        tag: sanitizeTag(tag),
         ts: Date.now(),
       },
       ...(Array.isArray(cur.events) ? cur.events : []),

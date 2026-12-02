@@ -102,6 +102,10 @@ export function initSpecialTraps() {
   }
 
   // T24a: contextmenu blocker
+  window.__t24aBlockerRan = false;
   const t24a = document.getElementById('t24a');
-  t24a.addEventListener('contextmenu', (e) => e.preventDefault());
+  t24a.addEventListener('contextmenu', (e) => {
+    window.__t24aBlockerRan = true;
+    e.preventDefault();
+  });
 }

@@ -1,3 +1,5 @@
+import { LIMITS } from './constants.js';
+
 const ALLOWED_SCHEMES = new Set(['*', 'http', 'https', 'file']);
 const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
@@ -33,6 +35,39 @@ function stripPort(hostPort) {
   return hostPort;
 }
 
+/**
+ * Linear-time O(N + M) wildcard glob matcher ('*' matches 0+ chars).
+ * Zero RegExp compilation -> 100% immune to catastrophic backtracking (ReDoS).
+ */
+export function globMatch(pattern, text) {
+  let pi = 0;
+  let ti = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+
+  while (ti < text.length) {
+    if (pi < pattern.length && pattern[pi] === text[ti]) {
+      pi += 1;
+      ti += 1;
+    } else if (pi < pattern.length && pattern[pi] === '*') {
+      starIdx = pi;
+      matchIdx = ti;
+      pi += 1;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      matchIdx += 1;
+      ti = matchIdx;
+    } else {
+      return false;
+    }
+  }
+
+  while (pi < pattern.length && pattern[pi] === '*') {
+    pi += 1;
+  }
+  return pi === pattern.length;
+}
+
 export function normalizeRulePattern(rawInput) {
   if (typeof rawInput !== 'string') {
     return { ok: false, error: 'Rule must be a string.' };
@@ -40,6 +75,12 @@ export function normalizeRulePattern(rawInput) {
   const trimmed = rawInput.trim();
   if (!trimmed) {
     return { ok: false, error: 'Rule cannot be empty.' };
+  }
+  if (trimmed.length > LIMITS.MAX_PATTERN_LENGTH) {
+    return {
+      ok: false,
+      error: `Rule pattern is too long (max ${LIMITS.MAX_PATTERN_LENGTH} characters).`,
+    };
   }
   if (/\s/.test(trimmed)) {
     return { ok: false, error: 'Rule cannot contain whitespace.' };
@@ -104,7 +145,14 @@ export function normalizeRulePattern(rawInput) {
     path = '/' + path;
   }
 
-  return { ok: true, pattern: `${scheme}://${host}${path}` };
+  const normalized = `${scheme}://${host}${path}`;
+  if (normalized.length > LIMITS.MAX_PATTERN_LENGTH) {
+    return {
+      ok: false,
+      error: `Rule pattern is too long (max ${LIMITS.MAX_PATTERN_LENGTH} characters).`,
+    };
+  }
+  return { ok: true, pattern: normalized };
 }
 
 export function defaultRuleForUrl(url) {
@@ -121,10 +169,6 @@ export function defaultRuleForUrl(url) {
   } catch (_) {
     return null;
   }
-}
-
-function escapeRegexExceptStar(str) {
-  return str.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
 }
 
 export function urlMatchesPattern(url, pattern) {
@@ -172,6 +216,5 @@ export function urlMatchesPattern(url, pattern) {
   }
 
   const fullPath = parsed.pathname + parsed.search;
-  const pathRe = new RegExp('^' + escapeRegexExceptStar(patPath) + '$');
-  return pathRe.test(fullPath);
+  return globMatch(patPath, fullPath);
 }

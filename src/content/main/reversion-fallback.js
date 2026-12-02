@@ -16,7 +16,7 @@ export function createReversionGuard({
   reportUnblocked,
 }) {
   function yieldTask() {
-    return new Promise((resolve) => {
+    return new natives.PromiseCtor((resolve) => {
       if (natives.MessageChannelCtor) {
         try {
           const ch = new natives.MessageChannelCtor();
@@ -30,7 +30,7 @@ export function createReversionGuard({
   }
 
   async function simulateIncrementalPaste(target, beforeVal, selStart, selEnd, inserted) {
-    if (!target || !target.isConnected) return;
+    if (!state.enabled || !target || !target.isConnected) return;
     reportUnblocked('value-reversion-fallback', target);
 
     const currentVal = natives.getNativeValue(target);
@@ -55,7 +55,7 @@ export function createReversionGuard({
       natives.safeSetCaret(target, prefix.length);
       natives.dispatchEvent.call(
         target,
-        new InputEvent('input', {
+        new natives.InputEventCtor('input', {
           bubbles: true,
           cancelable: false,
           inputType: 'deleteContentBackward',
@@ -71,21 +71,22 @@ export function createReversionGuard({
       typeof target.maxLength === 'number' && target.maxLength >= 0
         ? target.maxLength
         : Infinity;
-    const chars = Array.from(inserted);
+    const chars = natives.arrayFrom(inserted);
     let built = '';
 
     for (let i = 0; i < Math.min(chars.length, PER_CHAR_LIMIT); i++) {
+      if (!state.enabled || !target.isConnected) return;
       const ch = chars[i];
       const nextVal = prefix + built + ch + suffix;
       if (nextVal.length > maxLen) break;
 
       natives.dispatchEvent.call(
         target,
-        new KeyboardEvent('keydown', { key: ch, bubbles: true, cancelable: true })
+        new natives.KeyboardEventCtor('keydown', { key: ch, bubbles: true, cancelable: true })
       );
       natives.dispatchEvent.call(
         target,
-        new InputEvent('beforeinput', {
+        new natives.InputEventCtor('beforeinput', {
           bubbles: true,
           cancelable: true,
           inputType: 'insertText',
@@ -96,7 +97,7 @@ export function createReversionGuard({
       natives.safeSetCaret(target, prefix.length + built.length + ch.length);
       natives.dispatchEvent.call(
         target,
-        new InputEvent('input', {
+        new natives.InputEventCtor('input', {
           bubbles: true,
           cancelable: false,
           inputType: 'insertText',
@@ -105,19 +106,19 @@ export function createReversionGuard({
       );
       natives.dispatchEvent.call(
         target,
-        new KeyboardEvent('keyup', { key: ch, bubbles: true, cancelable: true })
+        new natives.KeyboardEventCtor('keyup', { key: ch, bubbles: true, cancelable: true })
       );
       built += ch;
       await yieldTask();
     }
 
-    if (chars.length > PER_CHAR_LIMIT) {
+    if (state.enabled && target.isConnected && chars.length > PER_CHAR_LIMIT) {
       const rest = chars.slice(PER_CHAR_LIMIT).join('');
       const nextVal = (prefix + built + rest + suffix).slice(0, maxLen);
       natives.setNativeValue(target, nextVal);
       natives.dispatchEvent.call(
         target,
-        new InputEvent('input', {
+        new natives.InputEventCtor('input', {
           bubbles: true,
           cancelable: false,
           inputType: 'insertText',
@@ -126,18 +127,21 @@ export function createReversionGuard({
       );
     }
 
-    natives.dispatchEvent.call(target, new Event('change', { bubbles: true }));
+    if (state.enabled && target.isConnected) {
+      natives.dispatchEvent.call(target, new natives.EventCtor('change', { bubbles: true }));
+    }
   }
 
   async function simulateContentEditablePaste(target, pastedText) {
-    if (!target || !target.isConnected) return;
+    if (!state.enabled || !target || !target.isConnected) return;
     reportUnblocked('contenteditable-fallback', target);
     try {
       natives.focus.call(target);
     } catch (_) {}
-    const chars = Array.from(pastedText);
+    const chars = natives.arrayFrom(pastedText);
     const limit = Math.min(chars.length, PER_CHAR_LIMIT);
     for (let i = 0; i < limit; i++) {
+      if (!state.enabled || !target.isConnected) return;
       try {
         natives.execCommand.call(document, 'insertText', false, chars[i]);
       } catch (_) {
@@ -155,6 +159,12 @@ export function createReversionGuard({
     prev.cancelled = true;
     for (const id of prev.timers) natives.clearTimeout(id);
     if (prev.cleanupKey) prev.cleanupKey();
+    // Clear sensitive pasted text from closure memory immediately
+    if (prev.snapshot) {
+      prev.snapshot.pastedText = '';
+      prev.snapshot.beforeVal = '';
+      prev.snapshot.beforeText = '';
+    }
     pendingGuards.delete(target);
   }
 
@@ -166,6 +176,7 @@ export function createReversionGuard({
       fallbackRan: false,
       timers: [],
       cleanupKey: null,
+      snapshot,
     };
 
     const onUserKey = (ke) => {
@@ -188,7 +199,7 @@ export function createReversionGuard({
 
         if (
           target instanceof HTMLInputElement &&
-          (target.type || '').toLowerCase() === 'number' &&
+          natives.getInputType(target) === 'number' &&
           !/^-?\d*\.?\d*([eE][+-]?\d+)?$/.test(inserted.trim())
         ) {
           return;
@@ -217,20 +228,18 @@ export function createReversionGuard({
           (currentVal === snapshot.beforeVal || currentVal === '')
         ) {
           guard.fallbackRan = true;
+          const beforeVal = snapshot.beforeVal;
+          const selStart = snapshot.selStart;
+          const selEnd = snapshot.selEnd;
           cancelPendingGuard(target);
-          simulateIncrementalPaste(
-            target,
-            snapshot.beforeVal,
-            snapshot.selStart,
-            snapshot.selEnd,
-            inserted
-          );
+          simulateIncrementalPaste(target, beforeVal, selStart, selEnd, inserted);
         }
-      } else if (target instanceof HTMLElement && target.isContentEditable) {
+      } else if (target instanceof HTMLElement && natives.getIsContentEditable(target)) {
         if (snapshot.pastedText.length > 0 && target.textContent === snapshot.beforeText) {
           guard.fallbackRan = true;
+          const textToInsert = snapshot.pastedText;
           cancelPendingGuard(target);
-          simulateContentEditablePaste(target, snapshot.pastedText);
+          simulateContentEditablePaste(target, textToInsert);
         }
       }
     };

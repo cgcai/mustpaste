@@ -87,12 +87,12 @@ export function createKeyboardGuard({
 
   // Capture-phase keydown
   natives.addEventListener.call(window, 'keydown', (e) => {
-    if (!state.enabled) return;
+    if (!state.enabled || !e.isTrusted) return;
 
     if (isModifierKey(e.key)) {
       const el = targetResolver.getEditableTarget(e, false);
       if (el && !natives.isReadOnly(el) && !natives.isDisabled(el)) {
-        const snap = { el, ts: performance.now(), sabotaged: false };
+        const snap = { el, ts: natives.perfNow(), sabotaged: false };
         modifierSnapshot = snap;
         natives.queueMicrotask(() => {
           if (modifierSnapshot === snap) restoreIfSabotaged(snap);
@@ -102,7 +102,7 @@ export function createKeyboardGuard({
     }
 
     if (isPasteShortcut(e)) {
-      if (modifierSnapshot && performance.now() - modifierSnapshot.ts < 5000) {
+      if (modifierSnapshot && natives.perfNow() - modifierSnapshot.ts < 5000) {
         restoreIfSabotaged(modifierSnapshot);
       }
       const target =
@@ -115,13 +115,13 @@ export function createKeyboardGuard({
         reportUnblocked('keydown-shortcut', target);
       }
       natives.stopImmediatePropagation.call(e);
-      lastPasteKey = { target, ts: performance.now() };
+      lastPasteKey = { target, ts: natives.perfNow() };
     }
   }, true);
 
   // Bubble-phase keydown: immediately undo modifier sabotage synchronously before V arrives
   natives.addEventListener.call(window, 'keydown', (e) => {
-    if (!state.enabled) return;
+    if (!state.enabled || !e.isTrusted) return;
     if (isModifierKey(e.key) && modifierSnapshot) {
       restoreIfSabotaged(modifierSnapshot);
     }
@@ -129,7 +129,7 @@ export function createKeyboardGuard({
 
   // Capture-phase keypress
   natives.addEventListener.call(window, 'keypress', (e) => {
-    if (!state.enabled) return;
+    if (!state.enabled || !e.isTrusted) return;
     if (isPasteShortcut(e)) {
       const target = targetResolver.getEditableTarget(e, true);
       if (!target) return;
@@ -143,13 +143,16 @@ export function createKeyboardGuard({
 
   // Capture-phase keyup (stops keyup value clearers)
   natives.addEventListener.call(window, 'keyup', (e) => {
-    if (!state.enabled) return;
+    if (!state.enabled || !e.isTrusted) return;
 
     if (
       isPasteShortcut(e) ||
-      ((isKeyV(e) || isKeyInsert(e)) && lastPasteKey && performance.now() - lastPasteKey.ts < 800)
+      ((isKeyV(e) || isKeyInsert(e)) &&
+        lastPasteKey &&
+        natives.perfNow() - lastPasteKey.ts < 800)
     ) {
-      const target = targetResolver.getEditableTarget(e, true) || (lastPasteKey && lastPasteKey.target);
+      const target =
+        targetResolver.getEditableTarget(e, true) || (lastPasteKey && lastPasteKey.target);
       if (target) {
         const path = natives.composedPath.call(e);
         if (listenerTracker.hasPageListenerOnPath(path, ['keyup'])) {

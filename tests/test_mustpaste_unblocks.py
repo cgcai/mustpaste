@@ -134,14 +134,11 @@ def test_t23c_cross_origin_iframe_unblocked(ext_page):
 
 
 def test_t24a_contextmenu_unblocked(ext_page):
-    prevented = ext_page.evaluate(
-        """() => {
-            const el = document.getElementById('t24a');
-            const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
-            return !el.dispatchEvent(ev);
-        }"""
-    )
-    assert prevented is False
+    ext_page.evaluate("window.__t24aBlockerRan = false")
+    ext_page.locator("#t24a").click(button="right")
+    ext_page.keyboard.press("Escape")
+    ext_page.wait_for_timeout(100)
+    assert ext_page.evaluate("window.__t24aBlockerRan") is False
 
 
 def test_t24b_tampered_prototypes_iframe_unblocked(ext_page):

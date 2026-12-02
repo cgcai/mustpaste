@@ -5,14 +5,40 @@ export const SCRIPT_IDS = Object.freeze({
   BRIDGE: 'mustpaste-bridge',
 });
 
-export const BRIDGE_SOURCE = Object.freeze({
-  MAIN: 'mustpaste-main',
-  BRIDGE: 'mustpaste-bridge',
-});
+export const HANDSHAKE_EVENT = '__mp_ch_init__';
+export const HANDSHAKE_READY_EVENT = '__mp_ch_rdy__';
+export const HANDSHAKE_ATTR = 'data-mp-k';
 
-export const BRIDGE_MSG = Object.freeze({
-  SET_CONFIG: 'SET_CONFIG',
-  PASTE_UNBLOCKED: 'PASTE_UNBLOCKED',
+export const ALLOWED_TECHNIQUES = Object.freeze(
+  new Set([
+    'paste',
+    'paste-event',
+    'beforeinput-event',
+    'keydown-shortcut',
+    'keypress-shortcut',
+    'keyup-clear-guard',
+    'modifier-trap',
+    'contextmenu-event',
+    'value-reversion-fallback',
+    'contenteditable-fallback',
+    'preventDefault-paste',
+    'preventDefault-beforeinput',
+    'preventDefault-keydown',
+    'preventDefault-keypress',
+    'preventDefault-contextmenu',
+    'returnValue-paste',
+    'returnValue-beforeinput',
+    'returnValue-keydown',
+    'returnValue-keypress',
+    'returnValue-contextmenu',
+  ])
+);
+
+export const LIMITS = Object.freeze({
+  MAX_PATTERN_LENGTH: 512,
+  MAX_NOTE_LENGTH: 200,
+  MAX_RULES: 2000,
+  MAX_TELEMETRY_PER_SEC: 20,
 });
 
 export const MSG = Object.freeze({

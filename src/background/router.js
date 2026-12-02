@@ -1,10 +1,13 @@
 import { MSG } from '../shared/constants.js';
 
 export function createMessageRouter(ruleService, rulesStore) {
-  const handlers = {
+  const CONTENT_HANDLERS = {
     [MSG.FRAME_READY]: (msg, sender) => ruleService.handleFrameReady(msg, sender),
     [MSG.GET_EFFECTIVE_STATE]: (msg, sender) => ruleService.getEffectiveState(msg, sender),
     [MSG.PASTE_UNBLOCKED]: (msg, sender) => ruleService.handlePasteUnblocked(msg, sender),
+  };
+
+  const UI_HANDLERS = {
     [MSG.GET_POPUP_STATE]: (msg) => ruleService.getPopupState(msg),
     [MSG.GET_DASHBOARD_STATE]: () => ruleService.getDashboardState(),
     [MSG.OPEN_DASHBOARD]: () => ruleService.openDashboard(),
@@ -22,12 +25,30 @@ export function createMessageRouter(ruleService, rulesStore) {
     [MSG.RUN_MIGRATIONS]: (msg) => ruleService.runMigrationsNow(msg),
   };
 
+  function isExtensionUiSender(sender) {
+    if (!sender || sender.id !== chrome.runtime.id) return false;
+    const extOriginPrefix = chrome.runtime.getURL('');
+    return typeof sender.url === 'string' && sender.url.startsWith(extOriginPrefix);
+  }
+
   return function handleMessage(msg, sender, sendResponse) {
     if (!msg || typeof msg !== 'object') return false;
-    const handler = handlers[msg.type];
-    if (!handler) {
-      sendResponse({ ok: false, error: 'unknown_message' });
+    if (!sender || sender.id !== chrome.runtime.id) {
+      sendResponse({ ok: false, error: 'unauthorized' });
       return false;
+    }
+
+    let handler = CONTENT_HANDLERS[msg.type];
+    if (!handler) {
+      handler = UI_HANDLERS[msg.type];
+      if (!handler) {
+        sendResponse({ ok: false, error: 'unknown_message' });
+        return false;
+      }
+      if (!isExtensionUiSender(sender)) {
+        sendResponse({ ok: false, error: 'unauthorized' });
+        return false;
+      }
     }
 
     (async () => {

@@ -1,6 +1,18 @@
+import { LIMITS } from './constants.js';
 import { urlMatchesPattern } from './patterns.js';
 
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 let fallbackSeq = 0;
+
+export function stripDangerousKeys(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+  const clean = {};
+  for (const key of Object.keys(obj)) {
+    if (DANGEROUS_KEYS.has(key)) continue;
+    clean[key] = obj[key];
+  }
+  return clean;
+}
 
 export function generateUniqueRuleId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -11,25 +23,25 @@ export function generateUniqueRuleId() {
 }
 
 /**
- * Normalizes a rule record while preserving any unrecognized custom/future fields
- * so forward/backward updates never silently drop user data.
+ * Normalizes a rule record while preserving safe unrecognized custom/future fields
+ * and stripping prototype-pollution keys (__proto__, constructor, prototype).
  */
 export function normalizeRuleRecord(rawRule) {
-  const base = rawRule && typeof rawRule === 'object' ? rawRule : {};
+  const base = stripDangerousKeys(rawRule);
   const now = Date.now();
   const createdAt = Number(base.createdAt) || now;
   const updatedAt = Number(base.updatedAt) || createdAt;
   const id =
     typeof base.id === 'string' && base.id.trim()
-      ? base.id.trim()
+      ? base.id.trim().slice(0, 128)
       : generateUniqueRuleId();
 
   return {
     ...base,
     id,
-    pattern: String(base.pattern || ''),
+    pattern: String(base.pattern || '').slice(0, LIMITS.MAX_PATTERN_LENGTH),
     enabled: base.enabled !== undefined ? Boolean(base.enabled) : true,
-    note: typeof base.note === 'string' ? base.note : '',
+    note: typeof base.note === 'string' ? base.note.slice(0, LIMITS.MAX_NOTE_LENGTH) : '',
     createdAt,
     updatedAt,
     neutralizedCount: Math.max(0, Number(base.neutralizedCount) || 0),

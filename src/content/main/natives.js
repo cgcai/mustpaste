@@ -1,6 +1,7 @@
 /**
- * Snapshots native DOM / Event / Prototype APIs at document_start so page scripts
- * monkey-patching prototypes later cannot tamper with MustPaste.
+ * Snapshots native DOM / Event / Prototype APIs & constructors at document_start
+ * so page scripts monkey-patching prototypes or clobbering globals cannot tamper
+ * with MustPaste or hijack event construction.
  */
 export function captureNatives() {
   const addEventListener = EventTarget.prototype.addEventListener;
@@ -12,6 +13,8 @@ export function captureNatives() {
   const composedPath = Event.prototype.composedPath;
   const returnValueDesc = Object.getOwnPropertyDescriptor(Event.prototype, 'returnValue');
   const attachShadow = Element.prototype.attachShadow;
+  const getAttribute = Element.prototype.getAttribute;
+  const removeAttribute = Element.prototype.removeAttribute;
 
   const inputValueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
   const textAreaValueDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
@@ -19,17 +22,31 @@ export function captureNatives() {
   const textAreaReadOnlyDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'readOnly');
   const inputDisabledDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'disabled');
   const textAreaDisabledDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'disabled');
+  const inputTypePropDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'type');
+  const isContentEditableDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'isContentEditable');
+  const tagNameDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName');
+  const docActiveElementDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement');
+  const srActiveElementDesc = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'activeElement');
   const inputTypeDesc = Object.getOwnPropertyDescriptor(InputEvent.prototype, 'inputType');
   const clipboardDataDesc = Object.getOwnPropertyDescriptor(ClipboardEvent.prototype, 'clipboardData');
 
   const getData = DataTransfer.prototype.getData;
   const focus = HTMLElement.prototype.focus;
   const execCommand = Document.prototype.execCommand;
-  const postMessage = window.postMessage.bind(window);
   const setTimeout = window.setTimeout.bind(window);
   const clearTimeout = window.clearTimeout.bind(window);
   const queueMicrotask = window.queueMicrotask.bind(window);
+  const perfNow =
+    window.performance && typeof window.performance.now === 'function'
+      ? window.performance.now.bind(window.performance)
+      : () => Date.now();
+
   const MessageChannelCtor = window.MessageChannel;
+  const EventCtor = window.Event;
+  const InputEventCtor = window.InputEvent;
+  const KeyboardEventCtor = window.KeyboardEvent;
+  const PromiseCtor = window.Promise;
+  const arrayFrom = Array.from;
 
   function getNativeValue(el) {
     if (el instanceof HTMLInputElement && inputValueDesc && inputValueDesc.get) {
@@ -69,9 +86,9 @@ export function captureNatives() {
     } else if (el instanceof HTMLTextAreaElement && textAreaReadOnlyDesc && textAreaReadOnlyDesc.set) {
       textAreaReadOnlyDesc.set.call(el, val);
     }
-    if (!val && el && typeof el.removeAttribute === 'function') {
+    if (!val && el instanceof Element) {
       try {
-        el.removeAttribute('readonly');
+        removeAttribute.call(el, 'readonly');
       } catch (_) {}
     }
   }
@@ -92,15 +109,57 @@ export function captureNatives() {
     } else if (el instanceof HTMLTextAreaElement && textAreaDisabledDesc && textAreaDisabledDesc.set) {
       textAreaDisabledDesc.set.call(el, val);
     }
-    if (!val && el && typeof el.removeAttribute === 'function') {
+    if (!val && el instanceof Element) {
       try {
-        el.removeAttribute('disabled');
+        removeAttribute.call(el, 'disabled');
       } catch (_) {}
     }
   }
 
+  function getInputType(el) {
+    try {
+      if (el instanceof HTMLInputElement && inputTypePropDesc && inputTypePropDesc.get) {
+        return String(inputTypePropDesc.get.call(el) || 'text').toLowerCase();
+      }
+    } catch (_) {}
+    return 'text';
+  }
+
+  function getIsContentEditable(el) {
+    try {
+      if (el instanceof HTMLElement && isContentEditableDesc && isContentEditableDesc.get) {
+        return Boolean(isContentEditableDesc.get.call(el));
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function getTagName(el) {
+    try {
+      if (el instanceof Element && tagNameDesc && tagNameDesc.get) {
+        return String(tagNameDesc.get.call(el) || '');
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function getActiveElement(root) {
+    try {
+      const target = root || document;
+      if (target instanceof ShadowRoot && srActiveElementDesc && srActiveElementDesc.get) {
+        return srActiveElementDesc.get.call(target);
+      }
+      if (target instanceof Document && docActiveElementDesc && docActiveElementDesc.get) {
+        return docActiveElementDesc.get.call(target);
+      }
+      return target.activeElement || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function getRealInputType(e) {
-    if (!e || !(e instanceof InputEvent)) return '';
+    if (!e || !(e instanceof InputEventCtor)) return '';
     try {
       return inputTypeDesc && inputTypeDesc.get ? inputTypeDesc.get.call(e) : e.inputType;
     } catch (_) {
@@ -147,20 +206,31 @@ export function captureNatives() {
     composedPath,
     returnValueDesc,
     attachShadow,
+    getAttribute,
+    removeAttribute,
     inputTypeDesc,
     focus,
     execCommand,
-    postMessage,
     setTimeout,
     clearTimeout,
     queueMicrotask,
+    perfNow,
     MessageChannelCtor,
+    EventCtor,
+    InputEventCtor,
+    KeyboardEventCtor,
+    PromiseCtor,
+    arrayFrom,
     getNativeValue,
     setNativeValue,
     isReadOnly,
     setReadOnly,
     isDisabled,
     setDisabled,
+    getInputType,
+    getIsContentEditable,
+    getTagName,
+    getActiveElement,
     getRealInputType,
     readClipboardText,
     safeGetSelection,

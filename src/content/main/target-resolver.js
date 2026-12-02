@@ -28,21 +28,21 @@ export function createTargetResolver(natives) {
     if (!el || typeof el !== 'object') return false;
     if (el instanceof HTMLTextAreaElement) return true;
     if (el instanceof HTMLInputElement) {
-      const type = (el.type || 'text').toLowerCase();
-      return !NON_EDITABLE_INPUT_TYPES.has(type);
+      return !NON_EDITABLE_INPUT_TYPES.has(natives.getInputType(el));
     }
-    if (el instanceof HTMLElement && el.isContentEditable) return true;
+    if (el instanceof HTMLElement && natives.getIsContentEditable(el)) return true;
     return false;
   }
 
   function getDeepActiveElement(root) {
-    let cur = (root || document).activeElement;
+    let cur = natives.getActiveElement(root || document);
     let guard = 0;
     while (cur && guard < 20) {
       guard += 1;
       const sr = cur.shadowRoot || shadowRootMap.get(cur);
-      if (sr && sr.activeElement && sr.activeElement !== cur) {
-        cur = sr.activeElement;
+      const next = sr ? natives.getActiveElement(sr) : null;
+      if (next && next !== cur) {
+        cur = next;
       } else {
         break;
       }
@@ -54,8 +54,8 @@ export function createTargetResolver(natives) {
     if (!(el instanceof Element)) return false;
     if (el === document.body || el === document.documentElement) return false;
     if (isEditableElement(el)) return false;
-    if (el !== document.activeElement) return false;
-    return el.tagName.includes('-') || el.tabIndex < 0;
+    if (el !== natives.getActiveElement(document)) return false;
+    return natives.getTagName(el).includes('-') || el.tabIndex < 0;
   }
 
   function getEditableTarget(event, allowShadowHost) {

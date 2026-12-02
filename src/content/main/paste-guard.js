@@ -11,12 +11,12 @@ export function installPasteGuards({
     window,
     'paste',
     (e) => {
-      if (!state.enabled) return;
+      if (!state.enabled || !e.isTrusted) return;
 
       const lastPasteKey = keyboardGuard.getLastPasteKey();
       const target =
         targetResolver.getEditableTarget(e, true) ||
-        (lastPasteKey && performance.now() - lastPasteKey.ts < 250 ? lastPasteKey.target : null);
+        (lastPasteKey && natives.perfNow() - lastPasteKey.ts < 250 ? lastPasteKey.target : null);
       if (!target) return;
 
       const pastedText = natives.readClipboardText(e);
@@ -36,10 +36,19 @@ export function installPasteGuards({
             selStart: sel.start,
             selEnd: sel.end,
           });
-        } else if (target instanceof HTMLElement && target.isContentEditable) {
+        } else if (target instanceof HTMLElement && natives.getIsContentEditable(target)) {
+          // XSS Defense: because stopImmediatePropagation bypasses any site-side
+          // paste HTML sanitizer (e.g. DOMPurify), cancel Blink's raw text/html paste
+          // and insert ONLY plain text via insertText so malicious clipboard HTML
+          // can never be parsed into the DOM.
+          const beforeText = target.textContent || '';
+          natives.preventDefault.call(e);
+          try {
+            natives.execCommand.call(document, 'insertText', false, pastedText);
+          } catch (_) {}
           reversionGuard.scheduleReversionGuard(target, {
             pastedText,
-            beforeText: target.textContent || '',
+            beforeText,
           });
         }
       }
@@ -51,7 +60,7 @@ export function installPasteGuards({
     window,
     'beforeinput',
     (e) => {
-      if (!state.enabled) return;
+      if (!state.enabled || !e.isTrusted) return;
       const realType = natives.getRealInputType(e);
       if (realType !== 'insertFromPaste' && realType !== 'insertFromPasteAsQuotation') return;
 
@@ -71,7 +80,7 @@ export function installPasteGuards({
     window,
     'contextmenu',
     (e) => {
-      if (!state.enabled) return;
+      if (!state.enabled || !e.isTrusted) return;
       const target = targetResolver.getEditableTarget(e, false);
       if (!target) return;
 

@@ -208,7 +208,7 @@ btnExport.addEventListener('click', async () => {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   showIoStatus(`Exported ${res.payload.rules.length} rule(s) to JSON.`);
 });
 
