@@ -8,9 +8,9 @@ import {
   STORAGE_KEYS,
 } from '../../shared/constants.js';
 import { didActiveRuleDefinitionsChange, findMatchingRules } from '../../shared/rule-model.js';
+import { sanitizeTag } from '../../shared/sanitize.js';
 
 const SENTINEL = '__mustPasteBridgeInstalled';
-const SAFE_TAG_RE = /^[A-Z][A-Z0-9-]{0,24}$/;
 
 const getDocElement = Object.getOwnPropertyDescriptor(Document.prototype, 'documentElement')?.get;
 const getDocReadyState = Object.getOwnPropertyDescriptor(Document.prototype, 'readyState')?.get;
@@ -51,11 +51,6 @@ function generateNonceHex() {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-function sanitizeTag(rawTag) {
-  const upper = String(rawTag || '').toUpperCase();
-  return SAFE_TAG_RE.test(upper) ? upper : 'INPUT';
 }
 
 if (!window[SENTINEL]) {

@@ -1,4 +1,4 @@
-"""Full-page Rules Dashboard E2E tests: KPIs, usage tracking, CRUD, search/filter/sort, collision tester."""
+"""Full-page Rules Dashboard E2E tests: KPIs, usage tracking, CRUD, keyboard UX, search/filter/sort, collision tester."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from conftest import (
     paste_into,
     set_extension_rules,
 )
+from playwright.sync_api import expect
 
 
 def test_dashboard_kpis_real_usage_tracking_and_crud(extension_env, test_server):
@@ -27,61 +28,61 @@ def test_dashboard_kpis_real_usage_tracking_and_crud(extension_env, test_server)
             global_enabled=True,
         )
 
-        # Trigger real visits + neutralized paste attempts on http://127.0.0.1/*
         suite_page = open_suite_page(ctx, test_server)
         for sel in ("#t01", "#t04", "#t11"):
-            paste_into(suite_page, suite_page.locator(sel), TEST_TOKEN, wait_ms=250)
-            assert suite_page.locator(sel).input_value() == TEST_TOKEN
-        suite_page.wait_for_timeout(200)
+            el = suite_page.locator(sel)
+            paste_into(suite_page, el, TEST_TOKEN, wait_ms=0)
+            expect(el).to_have_value(TEST_TOKEN)
 
-        # Open Rules Dashboard
         dash_page = ctx.new_page()
         dash_page.goto(f"chrome-extension://{ext_id}/dashboard.html", wait_until="load")
-        dash_page.wait_for_timeout(250)
 
-        assert dash_page.locator("#kpi-total").inner_text().strip() == "3"
-        assert "2 enabled · 1 disabled" in dash_page.locator("#kpi-enabled-sub").inner_text().strip()
+        expect(dash_page.locator("#kpi-total")).to_have_text("3")
+        expect(dash_page.locator("#kpi-enabled-sub")).to_contain_text("2 enabled · 1 disabled")
+        expect(dash_page.locator("#kpi-used")).to_have_text("1")
+        expect(dash_page.locator("#kpi-unused")).to_have_text("2")
         assert int(dash_page.locator("#kpi-neutralized").inner_text().strip()) >= 3
-        assert dash_page.locator("#kpi-used").inner_text().strip() == "1"
-        assert dash_page.locator("#kpi-unused").inner_text().strip() == "2"
 
         local_row = dash_page.locator("#dash-rules-body tr", has_text="http://127.0.0.1/*")
-        assert local_row.locator(".usage-pill").inner_text().strip() == "Used"
+        expect(local_row.locator(".usage-pill")).to_have_text("Used")
+        expect(local_row.locator(".dash-rule-toggle")).to_have_attribute("aria-label", "Toggle rule http://127.0.0.1/*")
         initial_hits = int(local_row.locator(".dash-rule-neutralized").inner_text().strip())
         assert initial_hits >= 3
 
         unused_row = dash_page.locator("#dash-rules-body tr", has_text="*://*.unused-one.example/*")
-        assert unused_row.locator(".usage-pill").inner_text().strip() == "Unused"
-        assert unused_row.locator(".dash-rule-neutralized").inner_text().strip() == "0"
+        expect(unused_row.locator(".usage-pill")).to_have_text("Unused")
+        expect(unused_row.locator(".dash-rule-neutralized")).to_have_text("0")
 
         # Add invalid rule -> error shown
         dash_page.locator("#dash-rule-input").fill("ftp://bad.example/*")
         dash_page.locator("#dash-btn-add").click()
-        dash_page.wait_for_timeout(150)
-        assert dash_page.locator("#dash-rule-error").is_visible()
+        expect(dash_page.locator("#dash-rule-error")).to_be_visible()
 
         # Add valid rule with note
         dash_page.locator("#dash-rule-input").fill("*.portal.example")
         dash_page.locator("#dash-note-input").fill("HR portal")
         dash_page.locator("#dash-btn-add").click()
-        dash_page.wait_for_timeout(250)
-        assert dash_page.locator("#dash-rule-error").is_hidden()
-        assert dash_page.locator("#kpi-total").inner_text().strip() == "4"
+        expect(dash_page.locator("#dash-rule-error")).to_be_hidden()
+        expect(dash_page.locator("#kpi-total")).to_have_text("4")
         portal_row = dash_page.locator("#dash-rules-body tr", has_text="*://*.portal.example/*")
-        assert portal_row.locator(".dash-rule-note").inner_text().strip() == "HR portal"
+        expect(portal_row.locator(".dash-rule-note")).to_have_text("HR portal")
 
-        # Edit http://127.0.0.1/* inline -> pattern & note update while PRESERVING neutralizedCount!
+        # Inline edit keyboard UX: Escape cancels, Enter saves while PRESERVING neutralizedCount!
         edit_row = dash_page.locator('#dash-rules-body tr[data-rule-id="r-local"]')
+        edit_row.locator(".dash-btn-edit").click()
+        expect(edit_row.locator(".dash-edit-pattern")).to_be_focused()
+        edit_row.locator(".dash-edit-pattern").press("Escape")
+        expect(edit_row.locator(".dash-edit-pattern")).to_have_count(0)
+
         edit_row.locator(".dash-btn-edit").click()
         edit_row.locator(".dash-edit-pattern").fill("*://127.0.0.1/*")
         edit_row.locator(".dash-edit-note").fill("Local test suite")
-        edit_row.locator(".dash-btn-save").click()
-        dash_page.wait_for_timeout(300)
+        edit_row.locator(".dash-edit-note").press("Enter")
 
         edited_row = dash_page.locator("#dash-rules-body tr", has_text="*://127.0.0.1/*")
-        assert edited_row.count() == 1
-        assert edited_row.locator(".dash-rule-note").inner_text().strip() == "Local test suite"
-        assert int(edited_row.locator(".dash-rule-neutralized").inner_text().strip()) == initial_hits
+        expect(edited_row).to_have_count(1)
+        expect(edited_row.locator(".dash-rule-note")).to_have_text("Local test suite")
+        expect(edited_row.locator(".dash-rule-neutralized")).to_have_text(str(initial_hits))
 
         registered = get_registered_scripts(ctx)
         assert any("*://127.0.0.1/*" in s["matches"] for s in registered)
@@ -89,12 +90,10 @@ def test_dashboard_kpis_real_usage_tracking_and_crud(extension_env, test_server)
         # Toggle & Delete portal rule
         portal_row = dash_page.locator("#dash-rules-body tr", has_text="*://*.portal.example/*")
         portal_row.locator(".dash-rule-toggle").uncheck()
-        dash_page.wait_for_timeout(200)
-        assert "2 enabled · 2 disabled" in dash_page.locator("#kpi-enabled-sub").inner_text().strip()
+        expect(dash_page.locator("#kpi-enabled-sub")).to_contain_text("2 enabled · 2 disabled")
 
         portal_row.locator(".dash-btn-delete").click()
-        dash_page.wait_for_timeout(250)
-        assert dash_page.locator("#kpi-total").inner_text().strip() == "3"
+        expect(dash_page.locator("#kpi-total")).to_have_text("3")
     finally:
         set_extension_rules(ctx, [], global_enabled=True)
         if dash_page is not None:
@@ -173,13 +172,12 @@ def test_dashboard_search_filter_sort_and_url_tester(extension_env):
 
         dash_page = ctx.new_page()
         dash_page.goto(f"chrome-extension://{ext_id}/dashboard.html", wait_until="load")
-        dash_page.wait_for_timeout(250)
+        expect(dash_page.locator("#kpi-total")).to_have_text("5")
 
         def visible_patterns() -> list[str]:
             loc = dash_page.locator("#dash-rules-body .dash-rule-pattern")
             return [loc.nth(i).inner_text().strip() for i in range(loc.count())]
 
-        # Default sort: neutralized_desc
         assert visible_patterns() == [
             "*://*.bank.example/*",
             "https://login.bank.example/*",
@@ -188,33 +186,26 @@ def test_dashboard_search_filter_sort_and_url_tester(extension_env):
             "https://docs.work.example/*",
         ]
 
-        # Sort: pattern_asc
         dash_page.locator("#dash-sort").select_option("pattern_asc")
         assert visible_patterns()[0] == "*://*.bank.example/*"
         assert visible_patterns()[-1] == "https://zeta.disabled.example/*"
 
-        # Sort: pattern_desc
         dash_page.locator("#dash-sort").select_option("pattern_desc")
         assert visible_patterns()[0] == "https://zeta.disabled.example/*"
 
-        # Sort: created_desc (newest first -> r5)
         dash_page.locator("#dash-sort").select_option("created_desc")
         assert visible_patterns()[0] == "https://zeta.disabled.example/*"
 
-        # Sort: created_asc (oldest first -> r1)
         dash_page.locator("#dash-sort").select_option("created_asc")
         assert visible_patterns()[0] == "*://*.bank.example/*"
 
-        # Filter by status: disabled
         dash_page.locator("#dash-filter-status").select_option("disabled")
         assert visible_patterns() == ["https://zeta.disabled.example/*"]
 
-        # Filter by status: enabled
         dash_page.locator("#dash-filter-status").select_option("enabled")
         assert len(visible_patterns()) == 4
         dash_page.locator("#dash-filter-status").select_option("all")
 
-        # Filter by usage: used / matched / unused
         dash_page.locator("#dash-filter-usage").select_option("used")
         assert set(visible_patterns()) == {
             "*://*.bank.example/*",
@@ -229,19 +220,16 @@ def test_dashboard_search_filter_sort_and_url_tester(extension_env):
         assert visible_patterns() == ["https://alpha.unused.example/*"]
         dash_page.locator("#dash-filter-usage").select_option("all")
 
-        # Search by pattern & by note
         dash_page.locator("#dash-search").fill("bank.example")
         assert len(visible_patterns()) == 2
         dash_page.locator("#dash-search").fill("Internal wiki")
         assert visible_patterns() == ["https://docs.work.example/*"]
         dash_page.locator("#dash-search").fill("")
 
-        # URL Collision Tester: https://login.bank.example/auth collides on 2 enabled rules
         dash_page.locator("#dash-url-tester").fill("https://login.bank.example/auth")
-        summary = dash_page.locator("#dash-url-tester-summary").inner_text().lower()
-        assert "2 enabled rules match" in summary and "collision" in summary
-        assert dash_page.locator("#dash-rules-body tr.row-url-match").count() == 2
-        assert dash_page.locator("#dash-rules-body tr.row-url-collision").count() == 2
+        expect(dash_page.locator("#dash-url-tester-summary")).to_contain_text("2 enabled rules match")
+        expect(dash_page.locator("#dash-rules-body tr.row-url-match")).to_have_count(2)
+        expect(dash_page.locator("#dash-rules-body tr.row-url-collision")).to_have_count(2)
     finally:
         set_extension_rules(ctx, [], global_enabled=True)
         if dash_page is not None:

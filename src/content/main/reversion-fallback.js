@@ -1,99 +1,7 @@
+import { TIMING } from '../../shared/constants.js';
+import { isNumericString, normalizePastedText, sliceCodePoints } from './text-utils.js';
+
 const PER_CHAR_LIMIT = 2000;
-
-/**
- * Pure char-code line-ending normalization — zero RegExp / String.prototype.replace,
- * immune to RegExp.prototype[Symbol.replace] and String.prototype.replace hijacking.
- */
-function normalizePastedText(target, rawText, natives) {
-  const s = typeof rawText === 'string' ? rawText : '';
-  const stripNewlines = natives.isHTMLInputElement(target);
-  const out = [];
-  for (let i = 0; i < s.length; i++) {
-    const c = natives.strCharCodeAt(s, i);
-    if (c === 13) {
-      // '\r' or '\r\n'
-      if (i + 1 < s.length && natives.strCharCodeAt(s, i + 1) === 10) {
-        i += 1;
-      }
-      if (!stripNewlines) natives.arrPush(out, '\n');
-    } else if (c === 10) {
-      if (!stripNewlines) natives.arrPush(out, '\n');
-    } else {
-      natives.arrPush(out, natives.strSlice(s, i, i + 1));
-    }
-  }
-  return natives.arrJoin(out, '');
-}
-
-/**
- * Pure char-code numeric check equivalent to /^-?\d*\.?\d*([eE][+-]?\d+)?$/.
- */
-function isNumericString(raw, natives) {
-  const s = natives.strTrim(raw);
-  let i = 0;
-  const len = s.length;
-  if (i < len && natives.strCharCodeAt(s, i) === 45) i += 1; // '-'
-  while (i < len) {
-    const c = natives.strCharCodeAt(s, i);
-    if (c >= 48 && c <= 57) i += 1;
-    else break;
-  }
-  if (i < len && natives.strCharCodeAt(s, i) === 46) {
-    // '.'
-    i += 1;
-    while (i < len) {
-      const c = natives.strCharCodeAt(s, i);
-      if (c >= 48 && c <= 57) i += 1;
-      else break;
-    }
-  }
-  if (i < len) {
-    const c = natives.strCharCodeAt(s, i);
-    if (c === 101 || c === 69) {
-      // 'e' / 'E'
-      i += 1;
-      if (i < len) {
-        const sign = natives.strCharCodeAt(s, i);
-        if (sign === 43 || sign === 45) i += 1; // '+' / '-'
-      }
-      let expDigits = 0;
-      while (i < len) {
-        const d = natives.strCharCodeAt(s, i);
-        if (d >= 48 && d <= 57) {
-          i += 1;
-          expDigits += 1;
-        } else {
-          break;
-        }
-      }
-      if (expDigits === 0) return false;
-    }
-  }
-  return i === len;
-}
-
-/**
- * Bounded UTF-16 code-point slicer (zero Array.from / String.prototype[Symbol.iterator],
- * prevents unbounded memory allocation on giant clipboard payloads).
- */
-function sliceCodePoints(str, limit, natives) {
-  const chars = [];
-  let idx = 0;
-  let count = 0;
-  while (idx < str.length && count < limit) {
-    const code = natives.strCharCodeAt(str, idx);
-    let step = 1;
-    if (code >= 0xd800 && code <= 0xdbff && idx + 1 < str.length) {
-      const next = natives.strCharCodeAt(str, idx + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) step = 2;
-    }
-    natives.arrPush(chars, natives.strSlice(str, idx, idx + step));
-    idx += step;
-    count += 1;
-  }
-  const rest = idx < str.length ? natives.strSlice(str, idx) : '';
-  return { chars, rest };
-}
 
 export function createReversionGuard({
   natives,
@@ -358,7 +266,11 @@ export function createReversionGuard({
       }
 
       if (natives.isHTMLInputElement(target) || natives.isHTMLTextAreaElement(target)) {
-        const inserted = normalizePastedText(target, snapshot.pastedText, natives);
+        const inserted = normalizePastedText(
+          natives.isHTMLInputElement(target),
+          snapshot.pastedText,
+          natives
+        );
         if (inserted.length === 0) return;
 
         if (
@@ -414,7 +326,7 @@ export function createReversionGuard({
       natives.setTimeout(() => {
         check();
         cancelPendingGuard(target);
-      }, 60)
+      }, TIMING.REVERSION_CHECK_DELAY_MS)
     );
   }
 

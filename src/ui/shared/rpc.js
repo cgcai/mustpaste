@@ -1,10 +1,11 @@
 import { MSG } from '../../shared/constants.js';
+import { focusOrOpenDashboardTab } from '../../shared/dashboard-nav.js';
 
 export function sendRuntimeMessage(payload) {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage(payload, (resp) => {
       if (chrome.runtime.lastError) {
-        resolve(null);
+        resolve({ ok: false, error: chrome.runtime.lastError.message || 'Extension communication failed.' });
         return;
       }
       resolve(resp || null);
@@ -13,7 +14,6 @@ export function sendRuntimeMessage(payload) {
 }
 
 export async function openDashboard() {
-  const dashboardUrl = chrome.runtime.getURL('dashboard.html');
   try {
     if (chrome.runtime && typeof chrome.runtime.openOptionsPage === 'function') {
       await chrome.runtime.openOptionsPage();
@@ -22,19 +22,8 @@ export async function openDashboard() {
   } catch (_) {}
 
   try {
-    const existingTabs = await chrome.tabs.query({ url: dashboardUrl });
-    if (existingTabs && existingTabs[0] && typeof existingTabs[0].id === 'number') {
-      await chrome.tabs.update(existingTabs[0].id, { active: true });
-      if (typeof existingTabs[0].windowId === 'number') {
-        await chrome.windows.update(existingTabs[0].windowId, { focused: true });
-      }
-      return;
-    }
-  } catch (_) {}
-
-  try {
-    await chrome.tabs.create({ url: dashboardUrl });
+    await focusOrOpenDashboardTab();
   } catch (_) {
-    sendRuntimeMessage({ type: MSG.OPEN_DASHBOARD });
+    await sendRuntimeMessage({ type: MSG.OPEN_DASHBOARD });
   }
 }

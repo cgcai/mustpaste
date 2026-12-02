@@ -45,26 +45,22 @@ export function createListenerTracker(natives) {
   };
 
   function hasPageListenerOnPath(path, types) {
-    const nodes = new natives.SetCtor();
-    if (path) {
-      for (let i = 0; i < path.length; i++) {
-        natives.setAdd(nodes, path[i]);
-      }
-    }
-    if (document) natives.setAdd(nodes, document);
-    natives.setAdd(nodes, window);
-
-    // Avoid Set.prototype[Symbol.iterator] hijacking by iterating path + document + window directly
+    // Deduplicate path + document + window without Set.prototype[Symbol.iterator]
+    const seen = new natives.SetCtor();
     const list = [];
+    const addUnique = (node) => {
+      if (!node || natives.setHas(seen, node)) return;
+      natives.setAdd(seen, node);
+      natives.arrPush(list, node);
+    };
     if (path) {
-      for (let i = 0; i < path.length; i++) natives.arrPush(list, path[i]);
+      for (let i = 0; i < path.length; i++) addUnique(path[i]);
     }
-    if (document) natives.arrPush(list, document);
-    natives.arrPush(list, window);
+    addUnique(document);
+    addUnique(window);
 
     for (let i = 0; i < list.length; i++) {
       const node = list[i];
-      if (!node) continue;
       const map = natives.weakMapGet(listenerCounts, node);
       for (let j = 0; j < types.length; j++) {
         const t = types[j];

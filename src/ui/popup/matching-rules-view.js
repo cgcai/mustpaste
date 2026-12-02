@@ -3,6 +3,7 @@ import { el } from '../shared/dom.js';
 
 export function createMatchingRulesView(listEl, handlers) {
   let editingRuleId = null;
+  let pendingFocusToggleId = null;
 
   function render(rules) {
     listEl.innerHTML = '';
@@ -17,6 +18,9 @@ export function createMatchingRulesView(listEl, handlers) {
       return;
     }
 
+    let editInputToFocus = null;
+    let toggleToFocus = null;
+
     for (const rule of rules) {
       const usage = getRuleUsageBadge(rule);
 
@@ -25,8 +29,15 @@ export function createMatchingRulesView(listEl, handlers) {
         className: 'rule-toggle',
         checked: Boolean(rule.enabled),
         title: rule.enabled ? 'Disable rule' : 'Enable rule',
-        onChange: () => handlers.onToggle(rule.id, cb.checked),
+        'aria-label': `Toggle rule ${rule.pattern}`,
+        onChange: () => {
+          pendingFocusToggleId = rule.id;
+          handlers.onToggle(rule.id, cb.checked);
+        },
       });
+      if (pendingFocusToggleId === rule.id) {
+        toggleToFocus = cb;
+      }
 
       const mainRow = el('div', { className: 'rule-main-row' }, [
         cb,
@@ -46,6 +57,7 @@ export function createMatchingRulesView(listEl, handlers) {
             className: 'rule-edit',
             textContent: 'Edit',
             title: 'Edit rule pattern',
+            'aria-label': `Edit rule ${rule.pattern}`,
             onClick: () => {
               editingRuleId = editingRuleId === rule.id ? null : rule.id;
               render(rules);
@@ -56,6 +68,7 @@ export function createMatchingRulesView(listEl, handlers) {
             className: 'rule-delete',
             textContent: '×',
             title: 'Delete rule',
+            'aria-label': `Delete rule ${rule.pattern}`,
             onClick: () => {
               if (editingRuleId === rule.id) editingRuleId = null;
               handlers.onDelete(rule.id);
@@ -72,7 +85,16 @@ export function createMatchingRulesView(listEl, handlers) {
           className: 'rule-edit-input',
           value: rule.pattern,
           spellcheck: false,
+          'aria-label': 'Edit rule pattern',
+          onKeydown: (ev) => {
+            if (ev.key === 'Escape') {
+              ev.preventDefault();
+              editingRuleId = null;
+              render(rules);
+            }
+          },
         });
+        editInputToFocus = input;
         const errEl = el('div', { className: 'rule-edit-error', hidden: true });
 
         const editForm = el(
@@ -123,6 +145,13 @@ export function createMatchingRulesView(listEl, handlers) {
           children
         )
       );
+    }
+
+    if (editInputToFocus) {
+      queueMicrotask(() => editInputToFocus.focus());
+    } else if (toggleToFocus) {
+      pendingFocusToggleId = null;
+      queueMicrotask(() => toggleToFocus.focus());
     }
   }
 

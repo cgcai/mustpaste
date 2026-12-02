@@ -1,4 +1,4 @@
-import { LIMITS, MSG, STORAGE_KEYS } from '../../shared/constants.js';
+import { LIMITS, MSG, STORAGE_KEYS, TIMING } from '../../shared/constants.js';
 import { normalizeRulePattern } from '../../shared/patterns.js';
 import { sendRuntimeMessage } from '../shared/rpc.js';
 import { createKpiView } from './kpi-view.js';
@@ -43,14 +43,20 @@ let state = {
 
 const tableView = createRulesTableView(document.getElementById('dash-rules-body'), {
   onToggle: async (id, enabled) => {
-    await sendRuntimeMessage({ type: MSG.TOGGLE_RULE, id, enabled });
+    const res = await sendRuntimeMessage({ type: MSG.TOGGLE_RULE, id, enabled });
+    if (!res || res.ok === false) {
+      showIoStatus((res && res.error) || 'Failed to toggle rule.', true);
+    }
     await refresh();
   },
   onSaveEdit: async (id, pattern, note) =>
     sendRuntimeMessage({ type: MSG.UPDATE_RULE, id, pattern, note }),
   onAfterSave: async () => refresh(),
   onDelete: async (id) => {
-    await sendRuntimeMessage({ type: MSG.REMOVE_RULE, id });
+    const res = await sendRuntimeMessage({ type: MSG.REMOVE_RULE, id });
+    if (!res || res.ok === false) {
+      showIoStatus((res && res.error) || 'Failed to delete rule.', true);
+    }
     await refresh();
   },
   onRequestRender: () => renderTable(),
@@ -177,10 +183,13 @@ addForm.addEventListener('submit', async (e) => {
 });
 
 toggleGlobalEl.addEventListener('change', async () => {
-  await sendRuntimeMessage({
+  const res = await sendRuntimeMessage({
     type: MSG.SET_GLOBAL_ENABLED,
     enabled: toggleGlobalEl.checked,
   });
+  if (!res || res.ok === false) {
+    showIoStatus((res && res.error) || 'Failed to update global switch.', true);
+  }
   await refresh();
 });
 
@@ -191,7 +200,10 @@ sortSelect.addEventListener('change', renderTable);
 urlTesterInput.addEventListener('input', renderTable);
 
 btnResetStats.addEventListener('click', async () => {
-  await sendRuntimeMessage({ type: MSG.RESET_ALL_RULE_STATS });
+  const res = await sendRuntimeMessage({ type: MSG.RESET_ALL_RULE_STATS });
+  if (!res || res.ok === false) {
+    showIoStatus((res && res.error) || 'Failed to reset usage stats.', true);
+  }
   await refresh();
 });
 
@@ -211,7 +223,7 @@ btnExport.addEventListener('click', async () => {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), TIMING.BLOB_REVOKE_DELAY_MS);
   showIoStatus(`Exported ${res.payload.rules.length} rule(s) to JSON.`);
 });
 

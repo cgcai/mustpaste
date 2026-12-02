@@ -192,4 +192,5 @@ def paste_into(
     copy_to_clipboard(page, text)
     target.click()
     page.keyboard.press(shortcut)
-    page.wait_for_timeout(wait_ms)
+    if wait_ms > 0:
+        page.wait_for_timeout(wait_ms)

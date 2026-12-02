@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from conftest import (
     TEST_TOKEN,
     assert_injected,
@@ -12,6 +11,7 @@ from conftest import (
     paste_into,
     set_extension_rules,
 )
+from playwright.sync_api import expect
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -46,7 +46,7 @@ def test_r01_normal_typing_and_editing(ext_page):
     ext_page.keyboard.press("Backspace")
     ext_page.keyboard.press("Backspace")
     ext_page.keyboard.type("!")
-    assert el.input_value() == "Hello1!"
+    expect(el).to_have_value("Hello1!")
 
 
 def test_r02_other_shortcuts_preserved(ext_page):
@@ -56,22 +56,23 @@ def test_r02_other_shortcuts_preserved(ext_page):
     ext_page.keyboard.press("Control+a")
     ext_page.keyboard.press("Control+c")
     ext_page.keyboard.press("Backspace")
-    assert el.input_value() == ""
+    expect(el).to_have_value("")
     ext_page.keyboard.press("Control+z")
-    assert el.input_value() == "AlphaBeta"
+    expect(el).to_have_value("AlphaBeta")
     ext_page.keyboard.press("Control+s")
     assert ext_page.evaluate("window.__ctrlSCount") == 1
 
 
 def test_r03_phone_formatter_preserved(ext_page):
     el = ext_page.locator("#r03-phone-mask")
-    paste_into(ext_page, el, "5551234567", wait_ms=250)
-    assert el.input_value() == "(555) 123-4567"
+    paste_into(ext_page, el, "5551234567", wait_ms=0)
+    expect(el).to_have_value("(555) 123-4567")
 
 
 def test_r04_form_events_and_submit(ext_page):
     el = ext_page.locator("#r04-input")
-    paste_into(ext_page, el, TEST_TOKEN, wait_ms=200)
+    paste_into(ext_page, el, TEST_TOKEN, wait_ms=0)
+    expect(el).to_have_value(TEST_TOKEN)
     ext_page.locator("#r04-submit").click()
     events = ext_page.evaluate("window.__r04Events")
     submitted = ext_page.evaluate("window.__r04SubmittedValue")
@@ -91,8 +92,7 @@ def test_r05_cursor_and_selection_paste(ext_page):
         }"""
     )
     ext_page.keyboard.press("Control+v")
-    ext_page.wait_for_timeout(150)
-    assert el.input_value() == "Hello Chrome"
+    expect(el).to_have_value("Hello Chrome")
 
     copy_to_clipboard(ext_page, "Fast ")
     ext_page.evaluate(
@@ -103,13 +103,11 @@ def test_r05_cursor_and_selection_paste(ext_page):
         }"""
     )
     ext_page.keyboard.press("Control+v")
-    ext_page.wait_for_timeout(150)
-    assert el.input_value() == "Hello Fast Chrome"
+    expect(el).to_have_value("Hello Fast Chrome")
 
 
 def test_r06_global_non_form_paste_untouched(ext_page):
     copy_to_clipboard(ext_page, "GlobalSnippet99")
     ext_page.evaluate("if (document.activeElement) document.activeElement.blur();")
     ext_page.keyboard.press("Control+v")
-    ext_page.wait_for_timeout(150)
-    assert ext_page.evaluate("window.__r06GlobalPasteText") == "GlobalSnippet99"
+    ext_page.wait_for_function("() => window.__r06GlobalPasteText === 'GlobalSnippet99'")

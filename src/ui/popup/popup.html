@@ -31,6 +31,8 @@
       <button id="btn-site-action" class="btn-site btn-site-enable" type="button">+ Enable for this site</button>
     </section>
 
+    <div id="popup-error" class="popup-error" role="alert" hidden></div>
+
     <section class="card rules-card" id="matching-rules-card">
       <div class="section-head">
         <div class="section-title-group">
@@ -54,7 +56,7 @@
           <div class="control-desc">Pause or resume all active rules</div>
         </div>
         <label class="switch">
-          <input type="checkbox" id="toggle-global" checked />
+          <input type="checkbox" id="toggle-global" aria-label="Global master switch" checked />
           <span class="slider"></span>
         </label>
       </div>

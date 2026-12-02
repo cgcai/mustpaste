@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from conftest import (
     EMAIL_TOKEN,
     MULTILINE_TOKEN,

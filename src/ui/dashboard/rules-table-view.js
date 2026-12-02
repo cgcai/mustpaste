@@ -5,12 +5,16 @@ import { el } from '../shared/dom.js';
 export function createRulesTableView(tbodyEl, handlers) {
   let editingId = null;
   let editErrorMsg = '';
+  let pendingFocusToggleId = null;
 
   function isEditing() {
     return editingId !== null;
   }
 
   function render({ visibleRules, totalRuleCount, tester }) {
+    const scrollWrap = tbodyEl.closest ? tbodyEl.closest('.table-wrap') : null;
+    const prevScrollTop = scrollWrap ? scrollWrap.scrollTop : 0;
+
     tbodyEl.innerHTML = '';
 
     if (visibleRules.length === 0) {
@@ -29,6 +33,9 @@ export function createRulesTableView(tbodyEl, handlers) {
       return;
     }
 
+    let editInputToFocus = null;
+    let toggleToFocus = null;
+
     for (const rule of visibleRules) {
       const isUrlMatch = tester.active && tester.matchedIds.has(rule.id);
       const isCollision = isUrlMatch && rule.enabled && tester.enabledMatchCount > 1;
@@ -42,13 +49,53 @@ export function createRulesTableView(tbodyEl, handlers) {
         className: 'dash-rule-toggle',
         checked: Boolean(rule.enabled),
         title: rule.enabled ? 'Disable rule' : 'Enable rule',
-        onChange: () => handlers.onToggle(rule.id, toggleCb.checked),
+        'aria-label': `Toggle rule ${rule.pattern}`,
+        onChange: () => {
+          pendingFocusToggleId = rule.id;
+          handlers.onToggle(rule.id, toggleCb.checked);
+        },
       });
+      if (pendingFocusToggleId === rule.id) {
+        toggleToFocus = toggleCb;
+      }
 
       const isRowEditing = editingId === rule.id;
       let editPatternInput = null;
       let editNoteInput = null;
       let patternContent;
+
+      const commitEdit = async () => {
+        if (!editPatternInput || !editNoteInput) return;
+        const res = await handlers.onSaveEdit(
+          rule.id,
+          editPatternInput.value,
+          editNoteInput.value
+        );
+        if (!res || !res.ok) {
+          editErrorMsg = (res && res.error) || 'Failed to update rule.';
+          handlers.onRequestRender();
+          return;
+        }
+        editingId = null;
+        editErrorMsg = '';
+        await handlers.onAfterSave();
+      };
+
+      const cancelEdit = () => {
+        editingId = null;
+        editErrorMsg = '';
+        handlers.onRequestRender();
+      };
+
+      const onEditKeydown = (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          commitEdit();
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          cancelEdit();
+        }
+      };
 
       if (isRowEditing) {
         editPatternInput = el('input', {
@@ -56,13 +103,18 @@ export function createRulesTableView(tbodyEl, handlers) {
           className: 'input input-mono dash-edit-pattern',
           value: rule.pattern,
           spellcheck: false,
+          'aria-label': 'Edit rule pattern',
+          onKeydown: onEditKeydown,
         });
         editNoteInput = el('input', {
           type: 'text',
           className: 'input dash-edit-note',
           value: rule.note || '',
           placeholder: 'Optional note',
+          'aria-label': 'Edit rule note',
+          onKeydown: onEditKeydown,
         });
+        editInputToFocus = editPatternInput;
         patternContent = el('div', { className: 'edit-inputs' }, [
           editPatternInput,
           editNoteInput,
@@ -105,31 +157,13 @@ export function createRulesTableView(tbodyEl, handlers) {
               type: 'button',
               className: 'btn-row btn-row-save dash-btn-save',
               textContent: 'Save',
-              onClick: async () => {
-                const res = await handlers.onSaveEdit(
-                  rule.id,
-                  editPatternInput.value,
-                  editNoteInput.value
-                );
-                if (!res || !res.ok) {
-                  editErrorMsg = (res && res.error) || 'Failed to update rule.';
-                  handlers.onRequestRender();
-                  return;
-                }
-                editingId = null;
-                editErrorMsg = '';
-                await handlers.onAfterSave();
-              },
+              onClick: commitEdit,
             }),
             el('button', {
               type: 'button',
               className: 'btn-row dash-btn-cancel',
               textContent: 'Cancel',
-              onClick: () => {
-                editingId = null;
-                editErrorMsg = '';
-                handlers.onRequestRender();
-              },
+              onClick: cancelEdit,
             }),
           ]
         : [
@@ -137,6 +171,7 @@ export function createRulesTableView(tbodyEl, handlers) {
               type: 'button',
               className: 'btn-row dash-btn-edit',
               textContent: 'Edit',
+              'aria-label': `Edit rule ${rule.pattern}`,
               onClick: () => {
                 editingId = rule.id;
                 editErrorMsg = '';
@@ -147,6 +182,7 @@ export function createRulesTableView(tbodyEl, handlers) {
               type: 'button',
               className: 'btn-row btn-row-danger dash-btn-delete',
               textContent: 'Delete',
+              'aria-label': `Delete rule ${rule.pattern}`,
               onClick: () => handlers.onDelete(rule.id),
             }),
           ];
@@ -181,6 +217,16 @@ export function createRulesTableView(tbodyEl, handlers) {
           ]
         )
       );
+    }
+
+    if (scrollWrap) {
+      scrollWrap.scrollTop = prevScrollTop;
+    }
+    if (editInputToFocus) {
+      queueMicrotask(() => editInputToFocus.focus());
+    } else if (toggleToFocus) {
+      pendingFocusToggleId = null;
+      queueMicrotask(() => toggleToFocus.focus());
     }
   }
 

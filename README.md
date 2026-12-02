@@ -29,18 +29,18 @@ All source code lives in clean, single-responsibility ES modules under `src/` an
 
 ```text
 src/
-├── shared/          # Pure domain logic: constants, patterns, rule-model, format, url-utils
+├── shared/          # Pure domain logic: constants, patterns, rule-model, format, url-utils, sanitize, dashboard-nav, types
 ├── content/
-│   ├── main/        # Modular MAIN-world engine (natives, bridge-channel, target-resolver,
+│   ├── main/        # Modular MAIN-world engine (primitives, natives, text-utils, bridge-channel, target-resolver,
 │   │                # listener-tracker, prototype-guards, keyboard-guard, reversion-fallback, paste-guard)
 │   ├── bridge/      # ISOLATED-world config & telemetry bridge
 │   └── styles/      # Scoped CSP-safe user-select CSS
 ├── background/
-│   ├── storage/     # migrations (v0/v1->v2 + rolling backups), sync-mirror, rules-store, tab-stats-store
-│   ├── scripting/   # Idempotent chrome.scripting dynamic registration & frame injection
-│   ├── services/    # rule-service domain use-cases (CRUD, usage tracking, Export/Import)
+│   ├── storage/     # Serialized stores: migrations (v0/v1->v2 + backups), sync-mirror, cached rules-store, tab-stats-store
+│   ├── scripting/   # Atomic chrome.scripting dynamic registration & live-tab frame injection
+│   ├── services/    # 4 focused services: telemetry-service, rule-crud-service, import-export-service, ui-state-service
 │   ├── ui/          # Toolbar badge controller
-│   └── router.js    # Message dispatcher + wiring.js + thin index.js entrypoint
+│   └── router.js    # Map-backed message dispatcher + wiring.js + thin index.js entrypoint
 └── ui/
     ├── styles/      # Shared design tokens (tokens.css) & components (components.css)
     ├── shared/      # Shared RPC client + XSS-safe DOM builder
@@ -48,17 +48,22 @@ src/
     └── dashboard/   # Dashboard controller, rule-query, kpi-view, rules-table-view
 ```
 
-### Building the Extension
+Architectural goals and agent ground rules are documented hierarchically in `GEMINI.md` (root), `src/content/GEMINI.md`, `src/background/GEMINI.md`, `src/ui/GEMINI.md`, and `tests/GEMINI.md`.
+
+### Building & Verifying the Extension
 
 ```bash
 # Production build (bundled + minified -> extension/)
 uv run python scripts/build.py
 
+# Verify extension/ matches src/ byte-for-byte (zero build drift)
+uv run python scripts/build.py --check
+
+# Lint Python scripts, tests, and test-suite
+uv run ruff check scripts tests test-suite
+
 # Development build (unminified + inline sourcemaps)
 uv run python scripts/build.py --dev
-
-# Package into an alternate directory
-uv run python scripts/build.py --out dist
 ```
 
 ---
@@ -109,14 +114,16 @@ uv run python scripts/build.py
 uv run pytest -v
 ```
 
-The automated suite launches real Chromium (`channel="chromium"`) against the **minified production build** and runs **92 tests** across 8 modules:
+The automated suite launches real Chromium (`channel="chromium"`) against the **minified production build** and runs **99 tests** across 12 modules:
+- **`tests/test_unit_js.py`** (4 test groups): Fast (<1s) pure JS unit tests for `patterns.js`, `rule-model.js`, `url-utils.js`, `sanitize.js`, `format.js`, `rule-query.js`, and `text-utils.js`.
+- **`tests/test_repo_invariants.py`** (5 tests): Enforces zero build drift (`scripts/build.py --check`), version sync (`pyproject.toml` == `manifest.json`), `esbuild` SHA-256 verification, static security invariants, and `ruff` lint compliance.
 - **`tests/test_baseline_blocks.py`** (30 tests): Proves all 29 traps (`T01`–`T24b`) genuinely block real `Control+v` / `Shift+Insert` paste without MustPaste.
-- **`tests/test_opt_in_zero_injection.py`** (4 tests): Proves zero scripts are registered on default install, non-matching hosts (`127.0.0.2`) receive zero script/CSS injection, removing rules restores zero injection on reload, and rule normalization/validation works accurately.
+- **`tests/test_opt_in_zero_injection.py`** (3 tests): Proves zero scripts are registered on default install, non-matching hosts (`127.0.0.2`) receive zero script/CSS injection, and removing rules restores zero injection on reload.
 - **`tests/test_mustpaste_unblocks.py`** (29 tests): Proves every trap (`T01`–`T24b`) is defeated when opted in via a matching rule.
 - **`tests/test_no_regressions.py`** (6 tests): Proves normal typing, other shortcuts, phone masks, form events, cursor/selection paste, and global `document.body` paste remain intact.
 - **`tests/test_popup_and_settings.py`** (1 E2E flow): Proves the site-scoped popup (0-rule Dashboard button opening, matching rules, collision indicator, inline edit/delete, usage chips, Global Master Switch, Disable for site).
-- **`tests/test_dashboard.py`** (2 E2E flows): Proves the Rules Dashboard (KPIs, real per-rule usage tracking, add/edit/toggle/delete with stats preservation, search, filters, sorting, and URL Collision Tester).
-- **`tests/test_security_hardening.py`** (15 tests): Proves `contenteditable` HTML & HTML-only paste XSS downgrade, pre-uncurried prototype-poisoning immunity, fake-`Event` telemetry-forging prevention, DOM-clobbering & sentinel-spoofing immunity, `esbuild` SHA-256 verification, frame URL isolation, `Map`-based router prototype immunity, import bloat/duplicate-ID/prototype-pollution stripping, password fallback confidentiality, and KMP linear-time glob matching.
+- **`tests/test_dashboard.py`** (2 E2E flows): Proves the Rules Dashboard (KPIs, real per-rule usage tracking, keyboard `Enter`/`Escape` inline edit & `aria-label` accessibility, add/edit/toggle/delete with stats preservation, search, filters, sorting, and URL Collision Tester).
+- **`tests/test_sec_content_main.py`**, **`tests/test_sec_bridge_router.py`**, **`tests/test_sec_import_patterns.py`** (14 tests): Isolated security & concurrency suites covering `contenteditable` HTML & HTML-only XSS downgrade, pre-uncurried prototype-poisoning immunity, fake-`Event` telemetry-forging prevention, DOM-clobbering & sentinel-spoofing immunity, `Map`-based router authz, import bloat/duplicate-ID/prototype-pollution stripping, password fallback confidentiality, and serialized storage concurrency.
 - **`tests/test_upgrade_preservation.py`** (5 tests): Proves `v0`/`v1` schema migrations + rolling backups, update preservation of rules & stats, `chrome.storage.sync` recovery after local storage wipe, and Dashboard Export/Import (Merge & Replace).
 
 ### 2. Interactive Browser Testbed

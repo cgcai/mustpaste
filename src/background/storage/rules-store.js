@@ -6,39 +6,60 @@ import { writeRulesToSync } from './sync-mirror.js';
 export function createRulesStore() {
   let initPromise = null;
   let mutationChain = Promise.resolve();
+  let cachedSettings = null;
+
+  function invalidateCache() {
+    cachedSettings = null;
+  }
 
   function ensureInitialized(reason = 'startup') {
     if (!initPromise) {
-      initPromise = runStorageMigrations(reason).catch((err) => {
-        initPromise = null;
-        throw err;
-      });
+      initPromise = runStorageMigrations(reason)
+        .then((res) => {
+          cachedSettings = null;
+          return res;
+        })
+        .catch((err) => {
+          initPromise = null;
+          throw err;
+        });
     }
     return initPromise;
   }
 
   function resetInitForMigration(reason = 'update') {
-    initPromise = runStorageMigrations(reason).catch((err) => {
-      initPromise = null;
-      throw err;
-    });
+    cachedSettings = null;
+    initPromise = runStorageMigrations(reason)
+      .then((res) => {
+        cachedSettings = null;
+        return res;
+      })
+      .catch((err) => {
+        initPromise = null;
+        throw err;
+      });
     return initPromise;
   }
 
   async function getSettings() {
     await ensureInitialized();
+    if (cachedSettings) {
+      return cachedSettings;
+    }
     const data = await chrome.storage.local.get({
       [STORAGE_KEYS.GLOBAL_ENABLED]: true,
       [STORAGE_KEYS.RULES]: [],
     });
     const rawRules = Array.isArray(data[STORAGE_KEYS.RULES]) ? data[STORAGE_KEYS.RULES] : [];
-    return {
+    const settings = {
       globalEnabled:
         data[STORAGE_KEYS.GLOBAL_ENABLED] !== undefined
           ? Boolean(data[STORAGE_KEYS.GLOBAL_ENABLED])
           : true,
       rules: rawRules.map(normalizeRuleRecord),
     };
+    cachedSettings = settings;
+    return settings;
   }
 
   async function saveBackupSnapshot(reason, rules, globalEnabled) {
@@ -74,6 +95,7 @@ export function createRulesStore() {
           [STORAGE_KEYS.GLOBAL_ENABLED]: nextGlobal,
           [STORAGE_KEYS.RULES]: normalized,
         });
+        cachedSettings = { globalEnabled: nextGlobal, rules: normalized };
         if (syncToCloud) {
           await writeRulesToSync(normalized, nextGlobal);
         }
@@ -85,20 +107,26 @@ export function createRulesStore() {
     return next;
   }
 
-  async function setGlobalEnabled(enabled) {
+  function setGlobalEnabled(enabled) {
     const nextEnabled = Boolean(enabled);
-    const settings = await getSettings();
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.SCHEMA_VERSION]: SCHEMA_VERSION,
-      [STORAGE_KEYS.GLOBAL_ENABLED]: nextEnabled,
+    const next = mutationChain.then(async () => {
+      const settings = await getSettings();
+      await chrome.storage.local.set({
+        [STORAGE_KEYS.SCHEMA_VERSION]: SCHEMA_VERSION,
+        [STORAGE_KEYS.GLOBAL_ENABLED]: nextEnabled,
+      });
+      cachedSettings = { globalEnabled: nextEnabled, rules: settings.rules };
+      await writeRulesToSync(settings.rules, nextEnabled);
+      return nextEnabled;
     });
-    await writeRulesToSync(settings.rules, nextEnabled);
-    return nextEnabled;
+    mutationChain = next.catch(() => {});
+    return next;
   }
 
   return {
     ensureInitialized,
     resetInitForMigration,
+    invalidateCache,
     getSettings,
     mutateRules,
     setGlobalEnabled,

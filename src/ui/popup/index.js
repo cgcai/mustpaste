@@ -16,6 +16,18 @@ const toggleGlobal = document.getElementById('toggle-global');
 const blockedCountEl = document.getElementById('blocked-count');
 const eventLogEl = document.getElementById('event-log');
 const btnReset = document.getElementById('btn-reset');
+const popupErrorEl = document.getElementById('popup-error');
+
+function showPopupError(msg) {
+  if (!popupErrorEl) return;
+  if (!msg) {
+    popupErrorEl.hidden = true;
+    popupErrorEl.textContent = '';
+  } else {
+    popupErrorEl.hidden = false;
+    popupErrorEl.textContent = String(msg);
+  }
+}
 
 const params = new URLSearchParams(window.location.search);
 const queryTabIdRaw = params.get('tabId');
@@ -39,16 +51,24 @@ let currentState = {
 
 const matchingRulesView = createMatchingRulesView(matchingRulesListEl, {
   onToggle: async (id, enabled) => {
-    await sendRuntimeMessage({
+    showPopupError('');
+    const res = await sendRuntimeMessage({
       type: MSG.TOGGLE_RULE,
       id,
       enabled,
       tabId: currentState.tabId,
     });
+    if (!res || res.ok === false) {
+      showPopupError((res && res.error) || 'Failed to toggle rule.');
+    }
     await refresh();
   },
   onDelete: async (id) => {
-    await sendRuntimeMessage({ type: MSG.REMOVE_RULE, id });
+    showPopupError('');
+    const res = await sendRuntimeMessage({ type: MSG.REMOVE_RULE, id });
+    if (!res || res.ok === false) {
+      showPopupError((res && res.error) || 'Failed to delete rule.');
+    }
     await refresh();
   },
   onSaveEdit: async (id, pattern) =>
@@ -170,48 +190,65 @@ async function refresh() {
     type: MSG.GET_POPUP_STATE,
     tabId: queryTabId,
   });
-  if (resp) render(resp);
+  if (!resp || resp.ok === false) {
+    showPopupError((resp && resp.error) || 'Could not load extension state.');
+    return;
+  }
+  render(resp);
 }
 
 btnOpenDashboard.addEventListener('click', openDashboard);
 btnManageAll.addEventListener('click', openDashboard);
 
 btnSiteAction.addEventListener('click', async () => {
+  showPopupError('');
+  let res = null;
   if (currentState.enabledMatchCount > 0) {
-    await sendRuntimeMessage({
+    res = await sendRuntimeMessage({
       type: MSG.DISABLE_FOR_TAB,
       url: currentState.url,
       remove: false,
     });
   } else if (currentState.matchingRules && currentState.matchingRules.length > 0) {
-    await sendRuntimeMessage({
+    res = await sendRuntimeMessage({
       type: MSG.ENABLE_MATCHING_FOR_TAB,
       url: currentState.url,
       tabId: currentState.tabId,
     });
   } else if (currentState.suggestedPattern) {
-    await sendRuntimeMessage({
+    res = await sendRuntimeMessage({
       type: MSG.ADD_RULE,
       pattern: currentState.suggestedPattern,
       tabId: currentState.tabId,
     });
   }
+  if (res && res.ok === false) {
+    showPopupError(res.error || 'Failed to update site rule.');
+  }
   await refresh();
 });
 
 toggleGlobal.addEventListener('change', async () => {
-  await sendRuntimeMessage({
+  showPopupError('');
+  const res = await sendRuntimeMessage({
     type: MSG.SET_GLOBAL_ENABLED,
     enabled: toggleGlobal.checked,
   });
+  if (!res || res.ok === false) {
+    showPopupError((res && res.error) || 'Failed to update global switch.');
+  }
   await refresh();
 });
 
 btnReset.addEventListener('click', async () => {
-  await sendRuntimeMessage({
+  showPopupError('');
+  const res = await sendRuntimeMessage({
     type: MSG.RESET_TAB_STATS,
     tabId: currentState.tabId,
   });
+  if (!res || res.ok === false) {
+    showPopupError((res && res.error) || 'Failed to reset tab stats.');
+  }
   await refresh();
 });
 

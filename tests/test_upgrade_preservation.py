@@ -13,12 +13,28 @@ from conftest import (
     paste_into,
     set_extension_rules,
 )
+from playwright.sync_api import expect
+
+
+def _run_migrations_via_ui(dash_page, reason: str = "update") -> dict:
+    """Invoke RUN_MIGRATIONS via authorized extension UI RPC (no production test globals)."""
+    res = dash_page.evaluate(
+        "async (reason) => await chrome.runtime.sendMessage({ type: 'RUN_MIGRATIONS', reason })",
+        reason,
+    )
+    assert res and res.get("ok") is True, f"RUN_MIGRATIONS failed: {res}"
+    return res
 
 
 def test_v0_legacy_storage_migrates_with_backup(extension_env):
-    ctx, _ = extension_env
+    ctx, ext_id = extension_env
     sw = ctx.service_workers[0]
+    dash_page = ctx.new_page()
     try:
+        # Open dashboard BEFORE seeding legacy storage so its initial refresh doesn't race the seed
+        dash_page.goto(f"chrome-extension://{ext_id}/dashboard.html", wait_until="load")
+        expect(dash_page.locator("#kpi-total")).to_be_visible()
+
         sw.evaluate(
             """async () => {
                 await chrome.storage.local.clear();
@@ -30,7 +46,7 @@ def test_v0_legacy_storage_migrates_with_backup(extension_env):
             }"""
         )
 
-        res = sw.evaluate("async () => await self.MustPasteMigrations.runMigrations('update')")
+        res = _run_migrations_via_ui(dash_page, "update")
         assert res["schemaVersion"] == 2
         assert res["rules"] == []
 
@@ -43,14 +59,18 @@ def test_v0_legacy_storage_migrates_with_backup(extension_env):
             "https://old-bank.example"
         ]
     finally:
+        dash_page.close()
         set_extension_rules(ctx, [], global_enabled=True)
 
 
 def test_v1_rules_without_ids_or_stats_migrate_without_squashing(extension_env):
-    ctx, _ = extension_env
+    ctx, ext_id = extension_env
     sw = ctx.service_workers[0]
+    dash_page = ctx.new_page()
     try:
-        # Seed legacy v1 rules (no schemaVersion, no IDs, no stats/notes, plus custom extra field)
+        dash_page.goto(f"chrome-extension://{ext_id}/dashboard.html", wait_until="load")
+        expect(dash_page.locator("#kpi-total")).to_be_visible()
+
         sw.evaluate(
             """async () => {
                 await chrome.storage.local.clear();
@@ -66,7 +86,7 @@ def test_v1_rules_without_ids_or_stats_migrate_without_squashing(extension_env):
             }"""
         )
 
-        res = sw.evaluate("async () => await self.MustPasteMigrations.runMigrations('update')")
+        res = _run_migrations_via_ui(dash_page, "update")
         assert res["schemaVersion"] == 2
         assert len(res["rules"]) == 3
 
@@ -86,6 +106,7 @@ def test_v1_rules_without_ids_or_stats_migrate_without_squashing(extension_env):
         assert {s["id"] for s in registered} == {"mustpaste-main", "mustpaste-bridge"}
         assert sorted(registered[0]["matches"]) == ["*://*.bank.example/*", "http://127.0.0.1/*"]
     finally:
+        dash_page.close()
         set_extension_rules(ctx, [], global_enabled=True)
 
 
@@ -98,30 +119,30 @@ def test_extension_update_preserves_existing_rules_and_stats(extension_env, test
     try:
         set_extension_rules(ctx, [], global_enabled=True)
 
-        # Add rules via Dashboard UI
         dash_page = ctx.new_page()
         dash_page.goto(f"chrome-extension://{ext_id}/dashboard.html", wait_until="load")
-        dash_page.wait_for_timeout(200)
+        expect(dash_page.locator("#kpi-total")).to_have_text("0")
 
         dash_page.locator("#dash-rule-input").fill("http://127.0.0.1/*")
         dash_page.locator("#dash-note-input").fill("Keep across update")
         dash_page.locator("#dash-btn-add").click()
-        dash_page.wait_for_timeout(250)
+        expect(dash_page.locator("#kpi-total")).to_have_text("1")
 
-        # Trigger real paste neutralizations
         suite_page = open_suite_page(ctx, test_server)
         for sel in ("#t01", "#t04", "#t11"):
-            paste_into(suite_page, suite_page.locator(sel), TEST_TOKEN, wait_ms=250)
-            assert suite_page.locator(sel).input_value() == TEST_TOKEN
-        suite_page.wait_for_timeout(200)
+            el = suite_page.locator(sel)
+            paste_into(suite_page, el, TEST_TOKEN, wait_ms=0)
+            expect(el).to_have_value(TEST_TOKEN)
+
+        dash_page.bring_to_front()
+        expect(dash_page.locator("#kpi-neutralized")).not_to_have_text("0")
 
         before = sw.evaluate("async () => (await chrome.storage.local.get(['rules'])).rules")
         assert len(before) == 1
         hits_before = before[0]["neutralizedCount"]
         assert hits_before >= 3
 
-        # Simulate extension update migration
-        after = sw.evaluate("async () => await self.MustPasteMigrations.runMigrations('update')")
+        after = _run_migrations_via_ui(dash_page, "update")
         assert len(after["rules"]) == 1
         assert after["rules"][0]["pattern"] == "http://127.0.0.1/*"
         assert after["rules"][0]["note"] == "Keep across update"
@@ -142,25 +163,23 @@ def test_sync_mirror_recovers_rules_after_local_storage_wipe(extension_env):
     try:
         set_extension_rules(ctx, [], global_enabled=True)
 
-        # Add rules through Dashboard (which writes to local + mirrors to chrome.storage.sync)
         dash_page = ctx.new_page()
         dash_page.goto(f"chrome-extension://{ext_id}/dashboard.html", wait_until="load")
-        dash_page.wait_for_timeout(200)
+        expect(dash_page.locator("#kpi-total")).to_have_text("0")
 
-        for pat, note in (
-            ("http://127.0.0.1/*", "Local suite"),
-            ("*.recovery.example", "Synced bank"),
+        for idx, (pat, note) in enumerate(
+            (("http://127.0.0.1/*", "Local suite"), ("*.recovery.example", "Synced bank")),
+            start=1,
         ):
             dash_page.locator("#dash-rule-input").fill(pat)
             dash_page.locator("#dash-note-input").fill(note)
             dash_page.locator("#dash-btn-add").click()
-            dash_page.wait_for_timeout(200)
+            expect(dash_page.locator("#dash-rule-input")).to_have_value("")
+            expect(dash_page.locator("#kpi-total")).to_have_text(str(idx))
 
-        # Wipe chrome.storage.local completely (simulating reinstall / local profile wipe)
         sw.evaluate("async () => await chrome.storage.local.clear()")
 
-        # Run startup/install migration -> must automatically rehydrate from chrome.storage.sync!
-        res = sw.evaluate("async () => await self.MustPasteMigrations.runMigrations('install')")
+        res = _run_migrations_via_ui(dash_page, "install")
         assert res["rehydratedFromSync"] is True
         recovered = {r["pattern"]: r for r in res["rules"]}
         assert set(recovered.keys()) == {"http://127.0.0.1/*", "*://*.recovery.example/*"}
@@ -199,9 +218,8 @@ def test_dashboard_export_and_import_merge_preserves_existing_rules(extension_en
 
         dash_page = ctx.new_page()
         dash_page.goto(f"chrome-extension://{ext_id}/dashboard.html", wait_until="load")
-        dash_page.wait_for_timeout(200)
+        expect(dash_page.locator("#kpi-total")).to_have_text("1")
 
-        # 1. Verify Export JSON payload via runtime EXPORT_DATA & button click
         exported = dash_page.evaluate(
             "() => new Promise(r => chrome.runtime.sendMessage({ type: 'EXPORT_DATA' }, r))"
         )
@@ -210,7 +228,6 @@ def test_dashboard_export_and_import_merge_preserves_existing_rules(extension_en
         assert exported["payload"]["schemaVersion"] == 2
         assert len(exported["payload"]["rules"]) == 1
 
-        # 2. Import JSON in MERGE mode: overlapping rule A + brand new rule B
         import_payload = {
             "app": "MustPaste",
             "schemaVersion": 2,
@@ -235,18 +252,15 @@ def test_dashboard_export_and_import_merge_preserves_existing_rules(extension_en
 
             dash_page.locator("#dash-import-mode").select_option("merge")
             dash_page.locator("#dash-import-file").set_input_files(str(import_file))
-            dash_page.wait_for_timeout(300)
 
-            assert dash_page.locator("#dash-io-status").is_visible()
-            assert "1 added, 1 merged" in dash_page.locator("#dash-io-status").inner_text()
-            assert dash_page.locator("#kpi-total").inner_text().strip() == "2"
+            expect(dash_page.locator("#dash-io-status")).to_be_visible()
+            expect(dash_page.locator("#dash-io-status")).to_contain_text("1 added, 1 merged")
+            expect(dash_page.locator("#kpi-total")).to_have_text("2")
 
-            # Existing rule was NOT squashed: neutralizedCount stayed 12 (max of 12 and 3)!
             keep_row = dash_page.locator("#dash-rules-body tr", has_text="https://keep.example/*")
-            assert keep_row.locator(".dash-rule-neutralized").inner_text().strip() == "12"
-            assert keep_row.locator(".dash-rule-note").inner_text().strip() == "Updated note from import"
+            expect(keep_row.locator(".dash-rule-neutralized")).to_have_text("12")
+            expect(keep_row.locator(".dash-rule-note")).to_have_text("Updated note from import")
 
-            # 3. Test REPLACE mode
             replace_file = pathlib.Path(tmp) / "replace.json"
             replace_file.write_text(
                 json.dumps({"rules": [{"pattern": "https://only-this.example/*", "enabled": True}]}),
@@ -254,12 +268,10 @@ def test_dashboard_export_and_import_merge_preserves_existing_rules(extension_en
             )
             dash_page.locator("#dash-import-mode").select_option("replace")
             dash_page.locator("#dash-import-file").set_input_files(str(replace_file))
-            dash_page.wait_for_timeout(300)
 
-            assert dash_page.locator("#kpi-total").inner_text().strip() == "1"
-            assert (
-                dash_page.locator("#dash-rules-body .dash-rule-pattern").first.inner_text().strip()
-                == "https://only-this.example/*"
+            expect(dash_page.locator("#kpi-total")).to_have_text("1")
+            expect(dash_page.locator("#dash-rules-body .dash-rule-pattern").first).to_have_text(
+                "https://only-this.example/*"
             )
     finally:
         set_extension_rules(ctx, [], global_enabled=True)

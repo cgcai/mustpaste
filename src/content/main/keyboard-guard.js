@@ -1,3 +1,5 @@
+import { TIMING } from '../../shared/constants.js';
+
 export function isModifierKey(key) {
   return key === 'Control' || key === 'Meta' || key === 'Shift';
 }
@@ -128,7 +130,7 @@ export function createKeyboardGuard({
       }
 
       if (isPasteShortcut(e)) {
-        if (modifierSnapshot && natives.perfNow() - modifierSnapshot.ts < 5000) {
+        if (modifierSnapshot && natives.perfNow() - modifierSnapshot.ts < TIMING.MODIFIER_SNAPSHOT_TTL_MS) {
           restoreIfSabotaged(modifierSnapshot);
         }
         const target =
@@ -192,7 +194,7 @@ export function createKeyboardGuard({
         isPasteShortcut(e) ||
         ((isKeyV(e) || isKeyInsert(e)) &&
           lastPasteKey &&
-          natives.perfNow() - lastPasteKey.ts < 800)
+          natives.perfNow() - lastPasteKey.ts < TIMING.KEYUP_GUARD_TTL_MS)
       ) {
         const target =
           targetResolver.getEditableTarget(e, true) || (lastPasteKey && lastPasteKey.target);

@@ -1,52 +1,30 @@
 import { STORAGE_KEYS } from '../shared/constants.js';
-import { formatRelativeTime } from '../shared/format.js';
-import { defaultRuleForUrl, globMatch, normalizeRulePattern, urlMatchesPattern } from '../shared/patterns.js';
-import {
-  didActiveRuleDefinitionsChange,
-  findAllMatchingRules,
-  findMatchingRules,
-  getRuleUsageStatus,
-  normalizeRuleRecord,
-} from '../shared/rule-model.js';
-import { getEffectiveUrlForMatching } from '../shared/url-utils.js';
+import { didActiveRuleDefinitionsChange } from '../shared/rule-model.js';
 import { createRouterMessageHandler } from './wiring.js';
 
-// Expose pure domain helpers on service worker global for direct unit/E2E verification
-self.MustPasteRules = {
-  normalizeRulePattern,
-  defaultRuleForUrl,
-  urlMatchesPattern,
-  globMatch,
-  getEffectiveUrlForMatching,
-  normalizeRuleRecord,
-  findMatchingRules,
-  findAllMatchingRules,
-  getRuleUsageStatus,
-  formatRelativeTime,
-};
-
-const { rulesStore, tabStatsStore, scriptRegistrar, badgeController, handleMessage } =
-  createRouterMessageHandler();
-
-self.MustPasteMigrations = {
-  runMigrations: async (reason = 'manual') => {
-    const res = await rulesStore.resetInitForMigration(reason);
-    await scriptRegistrar.syncRegisteredContentScripts();
-    await badgeController.refreshAllBadges();
-    return res;
-  },
-};
+const {
+  rulesStore,
+  tabStatsStore,
+  scriptRegistrar,
+  badgeController,
+  telemetryService,
+  handleMessage,
+} = createRouterMessageHandler();
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   const reason = (details && details.reason) || 'install';
   await rulesStore.resetInitForMigration(reason);
-  await scriptRegistrar.syncRegisteredContentScripts();
+  await scriptRegistrar.syncRegisteredContentScripts().catch((err) => {
+    console.error('[MustPaste] Sync failed on install:', err);
+  });
   await badgeController.refreshAllBadges();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   await rulesStore.ensureInitialized('startup');
-  await scriptRegistrar.syncRegisteredContentScripts();
+  await scriptRegistrar.syncRegisteredContentScripts().catch((err) => {
+    console.error('[MustPaste] Sync failed on startup:', err);
+  });
   await badgeController.refreshAllBadges();
 });
 
@@ -54,6 +32,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   const globalChanged = Boolean(changes[STORAGE_KEYS.GLOBAL_ENABLED]);
   const rulesChange = changes[STORAGE_KEYS.RULES];
+  if (globalChanged || rulesChange) {
+    // Always invalidate in-memory cache so direct external storage writes remain coherent
+    rulesStore.invalidateCache();
+  }
   const defsChanged =
     Boolean(rulesChange) &&
     didActiveRuleDefinitionsChange(rulesChange.oldValue, rulesChange.newValue);
@@ -61,12 +43,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
     rulesStore
       .ensureInitialized()
       .then(() => scriptRegistrar.syncRegisteredContentScripts())
-      .then(() => badgeController.refreshAllBadges());
+      .then(() => badgeController.refreshAllBadges())
+      .catch((err) => {
+        console.error('[MustPaste] Sync failed on storage change:', err);
+      });
   }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabStatsStore.deleteTabState(tabId);
+  telemetryService.clearTabRateLimit(tabId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {

@@ -200,12 +200,12 @@ def run_esbuild(esbuild_bin: pathlib.Path, args: list[str]) -> None:
         raise RuntimeError(f"esbuild failed with exit code {res.returncode}: {' '.join(args)}")
 
 
-def build(out_dir: pathlib.Path, dev: bool = False) -> None:
+def build(out_dir: pathlib.Path, dev: bool = False, quiet: bool = False) -> None:
     esbuild_bin = ensure_esbuild()
     clean_output_dir(out_dir)
     copy_static_assets(out_dir)
 
-    mode_flags = ["--sourcemap=inline"] if dev else ["--minify"]
+    mode_flags = ["--sourcemap=inline", "--define:__DEV__=true"] if dev else ["--minify", "--define:__DEV__=false"]
 
     for rel_src, rel_dst in JS_ENTRYPOINTS:
         run_esbuild(
@@ -233,8 +233,14 @@ def build(out_dir: pathlib.Path, dev: bool = False) -> None:
             ],
         )
 
+    if quiet:
+        return
+
     mode_label = "dev (unminified + sourcemaps)" if dev else "production (minified)"
-    print(f"Built MustPaste [{mode_label}] -> {out_dir.relative_to(ROOT_DIR) if out_dir.is_relative_to(ROOT_DIR) else out_dir}")
+    print(
+        f"Built MustPaste [{mode_label}] -> "
+        f"{out_dir.relative_to(ROOT_DIR) if out_dir.is_relative_to(ROOT_DIR) else out_dir}"
+    )
     total_bytes = 0
     for path in sorted(out_dir.rglob("*")):
         if path.is_file():
@@ -245,15 +251,59 @@ def build(out_dir: pathlib.Path, dev: bool = False) -> None:
     print(f"  {'TOTAL':26s} {total_bytes:>7,d} bytes")
 
 
+def check_build(out_dir: pathlib.Path) -> bool:
+    """Verify that `out_dir` matches a fresh production build from `src/` byte-for-byte."""
+    with tempfile.TemporaryDirectory(prefix="mustpaste-check-") as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        build(out_dir=tmp_dir, dev=False, quiet=True)
+
+        expected_files = {
+            p.relative_to(tmp_dir).as_posix(): p.read_bytes()
+            for p in sorted(tmp_dir.rglob("*"))
+            if p.is_file()
+        }
+        actual_files = {
+            p.relative_to(out_dir).as_posix(): p.read_bytes()
+            for p in sorted(out_dir.rglob("*"))
+            if p.is_file()
+        } if out_dir.exists() else {}
+
+        diffs: list[str] = []
+        for rel in sorted(set(expected_files) | set(actual_files)):
+            if rel not in actual_files:
+                diffs.append(f"  MISSING: {rel}")
+            elif rel not in expected_files:
+                diffs.append(f"  EXTRA:   {rel}")
+            elif expected_files[rel] != actual_files[rel]:
+                diffs.append(f"  CHANGED: {rel}")
+
+        if diffs:
+            print(f"Build drift detected in {out_dir} (run `uv run python scripts/build.py`):")
+            for line in diffs:
+                print(line)
+            return False
+
+        print(f"OK: {out_dir.relative_to(ROOT_DIR) if out_dir.is_relative_to(ROOT_DIR) else out_dir} matches src/ ({len(expected_files)} files).")
+        return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build the MustPaste Chrome extension.")
     parser.add_argument("--dev", action="store_true", help="Unminified build with inline sourcemaps")
     parser.add_argument("--out", default="extension", help="Output directory (default: extension)")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify that the output directory matches a fresh production build from src/",
+    )
     args = parser.parse_args()
 
     out_dir = pathlib.Path(args.out)
     if not out_dir.is_absolute():
         out_dir = ROOT_DIR / out_dir
+
+    if args.check:
+        sys.exit(0 if check_build(out_dir=out_dir) else 1)
 
     build(out_dir=out_dir, dev=args.dev)
 

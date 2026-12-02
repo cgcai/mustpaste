@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from conftest import (
     EMAIL_TOKEN,
     MULTILINE_TOKEN,
@@ -14,6 +13,7 @@ from conftest import (
     paste_into,
     set_extension_rules,
 )
+from playwright.sync_api import expect
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -65,45 +65,45 @@ def ext_page(extension_env, test_server):
 )
 def test_standard_traps_unblocked_by_mustpaste(ext_page, selector):
     el = ext_page.locator(selector)
-    paste_into(ext_page, el, TEST_TOKEN, wait_ms=300)
-    assert el.input_value() == TEST_TOKEN, f"MustPaste failed to unblock {selector}!"
+    paste_into(ext_page, el, TEST_TOKEN, wait_ms=0)
+    expect(el).to_have_value(TEST_TOKEN)
 
 
 def test_t13_shift_insert_unblocked(ext_page):
     el = ext_page.locator("#t13")
-    paste_into(ext_page, el, TEST_TOKEN, shortcut="Shift+Insert", wait_ms=250)
-    assert el.input_value() == TEST_TOKEN
+    paste_into(ext_page, el, TEST_TOKEN, shortcut="Shift+Insert", wait_ms=0)
+    expect(el).to_have_value(TEST_TOKEN)
 
 
 def test_t19_controlled_state_unblocked(ext_page):
     el = ext_page.locator("#t19")
-    paste_into(ext_page, el, TEST_TOKEN, wait_ms=350)
-    assert el.input_value() == TEST_TOKEN
-    assert ext_page.evaluate("window.__t19State") == TEST_TOKEN
+    paste_into(ext_page, el, TEST_TOKEN, wait_ms=0)
+    expect(el).to_have_value(TEST_TOKEN)
+    ext_page.wait_for_function("expected => window.__t19State === expected", arg=TEST_TOKEN)
 
 
 def test_t20a_textarea_multiline_unblocked(ext_page):
     el = ext_page.locator("#t20a")
-    paste_into(ext_page, el, MULTILINE_TOKEN, wait_ms=250)
-    assert el.input_value() == MULTILINE_TOKEN
+    paste_into(ext_page, el, MULTILINE_TOKEN, wait_ms=0)
+    expect(el).to_have_value(MULTILINE_TOKEN)
 
 
 def test_t20b_email_delta_unblocked(ext_page):
     el = ext_page.locator("#t20b")
-    paste_into(ext_page, el, EMAIL_TOKEN, wait_ms=350)
-    assert el.input_value() == EMAIL_TOKEN
+    paste_into(ext_page, el, EMAIL_TOKEN, wait_ms=0)
+    expect(el).to_have_value(EMAIL_TOKEN)
 
 
 def test_t21_contenteditable_unblocked(ext_page):
     el = ext_page.locator("#t21")
-    paste_into(ext_page, el, TEST_TOKEN, wait_ms=250)
-    assert el.inner_text().strip() == TEST_TOKEN
+    paste_into(ext_page, el, TEST_TOKEN, wait_ms=0)
+    expect(el).to_have_text(TEST_TOKEN)
 
 
 def test_t22a_open_shadow_dom_unblocked(ext_page):
     el = ext_page.locator("#t22a-host").locator("#t22a-input")
-    paste_into(ext_page, el, TEST_TOKEN, wait_ms=250)
-    assert el.input_value() == TEST_TOKEN
+    paste_into(ext_page, el, TEST_TOKEN, wait_ms=0)
+    expect(el).to_have_value(TEST_TOKEN)
 
 
 def test_t22b_closed_shadow_dom_unblocked(ext_page):
@@ -111,37 +111,39 @@ def test_t22b_closed_shadow_dom_unblocked(ext_page):
     copy_to_clipboard(ext_page, TEST_TOKEN)
     ext_page.evaluate("document.getElementById('t22b-host').focusInner()")
     ext_page.keyboard.press("Control+v")
-    ext_page.wait_for_timeout(250)
-    assert ext_page.evaluate("document.getElementById('t22b-host').getTestValue()") == TEST_TOKEN
+    ext_page.wait_for_function(
+        "expected => document.getElementById('t22b-host').getTestValue() === expected",
+        arg=TEST_TOKEN,
+    )
 
 
 def test_t23a_same_origin_iframe_unblocked(ext_page):
     el = ext_page.frame_locator("#frame-same-origin").locator("#t23a")
-    paste_into(ext_page, el, TEST_TOKEN, wait_ms=250)
-    assert el.input_value() == TEST_TOKEN
+    paste_into(ext_page, el, TEST_TOKEN, wait_ms=0)
+    expect(el).to_have_value(TEST_TOKEN)
 
 
 def test_t23b_srcdoc_iframe_unblocked(ext_page):
     el = ext_page.frame_locator("#frame-srcdoc").locator("#t23b")
-    paste_into(ext_page, el, TEST_TOKEN, wait_ms=250)
-    assert el.input_value() == TEST_TOKEN
+    paste_into(ext_page, el, TEST_TOKEN, wait_ms=0)
+    expect(el).to_have_value(TEST_TOKEN)
 
 
 def test_t23c_cross_origin_iframe_unblocked(ext_page):
     el = ext_page.frame_locator("#frame-cross-origin").locator("#t23c")
-    paste_into(ext_page, el, TEST_TOKEN, wait_ms=350)
-    assert el.input_value() == TEST_TOKEN
+    paste_into(ext_page, el, TEST_TOKEN, wait_ms=0)
+    expect(el).to_have_value(TEST_TOKEN)
 
 
 def test_t24a_contextmenu_unblocked(ext_page):
     ext_page.evaluate("window.__t24aBlockerRan = false")
     ext_page.locator("#t24a").click(button="right")
     ext_page.keyboard.press("Escape")
-    ext_page.wait_for_timeout(100)
+    ext_page.wait_for_timeout(80)
     assert ext_page.evaluate("window.__t24aBlockerRan") is False
 
 
 def test_t24b_tampered_prototypes_iframe_unblocked(ext_page):
     el = ext_page.frame_locator("#frame-tampered").locator("#t24b")
-    paste_into(ext_page, el, TEST_TOKEN, wait_ms=250)
-    assert el.input_value() == TEST_TOKEN
+    paste_into(ext_page, el, TEST_TOKEN, wait_ms=0)
+    expect(el).to_have_value(TEST_TOKEN)

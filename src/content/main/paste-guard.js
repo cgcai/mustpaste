@@ -1,3 +1,5 @@
+import { TIMING } from '../../shared/constants.js';
+
 export function installPasteGuards({
   natives,
   state,
@@ -16,7 +18,9 @@ export function installPasteGuards({
       const lastPasteKey = keyboardGuard.getLastPasteKey();
       const target =
         targetResolver.getEditableTarget(e, true) ||
-        (lastPasteKey && natives.perfNow() - lastPasteKey.ts < 250 ? lastPasteKey.target : null);
+        (lastPasteKey && natives.perfNow() - lastPasteKey.ts < TIMING.PASTE_KEY_TTL_MS
+          ? lastPasteKey.target
+          : null);
       if (!target) return;
 
       const pastedText = natives.readClipboardText(e);

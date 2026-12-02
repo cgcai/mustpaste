@@ -1,6 +1,9 @@
 import { SCRIPT_IDS } from '../../shared/constants.js';
 import { findMatchingRules } from '../../shared/rule-model.js';
 
+const EXPECTED_INJECT_ERROR_RE =
+  /cannot access|extensions gallery|no tab with id|frame with id|tab was closed|cannot be scripted/i;
+
 function sameSortedStrings(a, b) {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -10,6 +13,10 @@ function sameSortedStrings(a, b) {
 }
 
 function buildDesiredScripts(activePatterns) {
+  // Chrome MV3 requires path === '/*' (or '<all_urls>') whenever matchOriginAsFallback is true.
+  const canMatchOriginAsFallback = activePatterns.every(
+    (p) => p === '<all_urls>' || /^[^:]+:\/\/[^/]+\/\*$/.test(p)
+  );
   return [
     {
       id: SCRIPT_IDS.MAIN,
@@ -18,7 +25,7 @@ function buildDesiredScripts(activePatterns) {
       runAt: 'document_start',
       world: 'MAIN',
       allFrames: true,
-      matchOriginAsFallback: true,
+      matchOriginAsFallback: canMatchOriginAsFallback,
       persistAcrossSessions: true,
     },
     {
@@ -29,7 +36,7 @@ function buildDesiredScripts(activePatterns) {
       runAt: 'document_start',
       world: 'ISOLATED',
       allFrames: true,
-      matchOriginAsFallback: true,
+      matchOriginAsFallback: canMatchOriginAsFallback,
       persistAcrossSessions: true,
     },
   ];
@@ -56,7 +63,6 @@ export function createScriptRegistrar(rulesStore) {
       existing.length === 2 &&
       existing.every((s) => s.id === SCRIPT_IDS.MAIN || s.id === SCRIPT_IDS.BRIDGE);
 
-    // Skip churn if Chrome already has the exact desired script registration
     if (activePatterns.length === 0 && existingIds.length === 0) return;
     if (
       activePatterns.length > 0 &&
@@ -75,8 +81,6 @@ export function createScriptRegistrar(rulesStore) {
 
     const desired = buildDesiredScripts(activePatterns);
 
-    // M4 Security Fix: Use atomic updateContentScripts when both scripts are already registered
-    // so navigations never miss document_start and transient failures never wipe registrations.
     if (hasExactPair && typeof chrome.scripting.updateContentScripts === 'function') {
       await chrome.scripting.updateContentScripts(desired);
       return;
@@ -89,10 +93,10 @@ export function createScriptRegistrar(rulesStore) {
   }
 
   function syncRegisteredContentScripts() {
-    syncChain = syncChain.then(doSync).catch((err) => {
-      console.error('[MustPaste] Failed syncing dynamic content scripts:', err);
-    });
-    return syncChain;
+    const next = syncChain.then(doSync);
+    // Keep syncChain recoverable while propagating failures to callers
+    syncChain = next.catch(() => {});
+    return next;
   }
 
   async function injectIntoMatchingTab(tabId) {
@@ -100,7 +104,6 @@ export function createScriptRegistrar(rulesStore) {
     const settings = await rulesStore.getSettings();
     if (!settings.globalEnabled) return;
 
-    // M1 Security Fix: Always re-fetch live tab URL immediately before injecting to prevent TOCTOU
     let liveUrl = '';
     try {
       const tab = await chrome.tabs.get(tabId);
@@ -111,7 +114,6 @@ export function createScriptRegistrar(rulesStore) {
     if (!liveUrl || findMatchingRules(liveUrl, settings.rules).length === 0) return;
 
     try {
-      // H4 Security Fix: Atomic, unspoofable ISOLATED-world re-injection guard
       const probe = await chrome.scripting.executeScript({
         target: { tabId, frameIds: [0] },
         world: 'ISOLATED',
@@ -139,8 +141,11 @@ export function createScriptRegistrar(rulesStore) {
         target: { tabId, frameIds: [0] },
         files: ['content-style.css'],
       });
-    } catch (_) {
-      // Restricted/closed tab — clear pending flag if possible
+    } catch (err) {
+      const msg = String(err && err.message ? err.message : err);
+      if (!EXPECTED_INJECT_ERROR_RE.test(msg)) {
+        console.warn('[MustPaste] Unexpected dynamic injection error:', err);
+      }
       try {
         await chrome.scripting.executeScript({
           target: { tabId, frameIds: [0] },

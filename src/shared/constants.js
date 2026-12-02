@@ -44,6 +44,14 @@ export const LIMITS = Object.freeze({
   MAX_SYNC_ITEMS: 512,
 });
 
+export const TIMING = Object.freeze({
+  REVERSION_CHECK_DELAY_MS: 60,
+  MODIFIER_SNAPSHOT_TTL_MS: 5000,
+  PASTE_KEY_TTL_MS: 250,
+  KEYUP_GUARD_TTL_MS: 800,
+  BLOB_REVOKE_DELAY_MS: 1000,
+});
+
 export const MSG = Object.freeze({
   FRAME_READY: 'FRAME_READY',
   GET_EFFECTIVE_STATE: 'GET_EFFECTIVE_STATE',

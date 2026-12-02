@@ -1,31 +1,13 @@
+import { capturePrimitives } from './primitives.js';
+
 /**
- * Snapshots and pre-uncurries native DOM / Event / Prototype APIs & constructors
- * at document_start so page scripts monkey-patching Function.prototype.call,
- * WeakMap/Map/Set/String/RegExp/Array prototypes, DOM prototypes, or window globals
- * cannot intercept secrets, steal nonces, or bypass MustPaste.
+ * Snapshots and pre-uncurries DOM / Event / WebIDL APIs on top of capturePrimitives()
+ * at document_start, providing WebIDL brand-checked type guards (zero instanceof,
+ * zero dynamic .call() lookups).
  */
 export function captureNatives() {
-  const fnCall = Function.prototype.call;
-  const fnBind = Function.prototype.bind;
-  const uncurry = (fn) => (fn ? fnBind.call(fnCall, fn) : null);
-  const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
-  const defineProperty = Object.defineProperty;
-
-  const getDesc = (proto, prop) => {
-    try {
-      return proto ? getOwnPropertyDescriptor(proto, prop) || null : null;
-    } catch (_) {
-      return null;
-    }
-  };
-  const uncurryGet = (proto, prop) => {
-    const d = getDesc(proto, prop);
-    return d && d.get ? uncurry(d.get) : null;
-  };
-  const uncurrySet = (proto, prop) => {
-    const d = getDesc(proto, prop);
-    return d && d.set ? uncurry(d.set) : null;
-  };
+  const p = capturePrimitives();
+  const { uncurry, getDesc, uncurryGet, uncurrySet, mapSet, mapGet, strToLowerCase } = p;
 
   // EventTarget & Event
   const addEventListener = uncurry(EventTarget.prototype.addEventListener);
@@ -105,39 +87,11 @@ export function captureNatives() {
   const textAreaSelEndGet = uncurryGet(HTMLTextAreaElement.prototype, 'selectionEnd');
   const textAreaSetSelRange = uncurry(HTMLTextAreaElement.prototype.setSelectionRange);
 
-  // MessagePort
-  const portPostMessage =
-    typeof MessagePort !== 'undefined' ? uncurry(MessagePort.prototype.postMessage) : null;
-  const portSetOnMessage =
-    typeof MessagePort !== 'undefined' ? uncurrySet(MessagePort.prototype, 'onmessage') : null;
-
-  // Built-in collections & primitives
-  const WeakMapCtor = WeakMap;
-  const weakMapGet = uncurry(WeakMap.prototype.get);
-  const weakMapSet = uncurry(WeakMap.prototype.set);
-  const weakMapDelete = uncurry(WeakMap.prototype.delete);
-  const MapCtor = Map;
-  const mapGet = uncurry(Map.prototype.get);
-  const mapSet = uncurry(Map.prototype.set);
-  const mapDelete = uncurry(Map.prototype.delete);
-  const SetCtor = Set;
-  const setHas = uncurry(Set.prototype.has);
-  const setAdd = uncurry(Set.prototype.add);
-  const strSlice = uncurry(String.prototype.slice);
-  const strTrim = uncurry(String.prototype.trim);
-  const strToLowerCase = uncurry(String.prototype.toLowerCase);
-  const strIncludes = uncurry(String.prototype.includes);
-  const strCharCodeAt = uncurry(String.prototype.charCodeAt);
-  const arrPush = uncurry(Array.prototype.push);
-  const arrJoin = uncurry(Array.prototype.join);
-  const mathMax = Math.max;
-  const mathMin = Math.min;
-
   // Native GlobalEventHandlers on* getters (immune to page getters & <form> DOM clobbering)
   const ON_EVENT_TYPES = ['paste', 'beforeinput', 'keydown', 'keypress', 'keyup', 'contextmenu'];
-  const elOnGetters = new MapCtor();
-  const docOnGetters = new MapCtor();
-  const winOnGetters = new MapCtor();
+  const elOnGetters = new p.MapCtor();
+  const docOnGetters = new p.MapCtor();
+  const winOnGetters = new p.MapCtor();
   for (let i = 0; i < ON_EVENT_TYPES.length; i++) {
     const t = ON_EVENT_TYPES[i];
     const prop = 'on' + t;
@@ -148,21 +102,6 @@ export function captureNatives() {
     const wg = uncurryGet(Window.prototype, prop) || uncurryGet(window, prop);
     if (wg) mapSet(winOnGetters, t, wg);
   }
-
-  // Timers & Constructors
-  const setTimeout = fnBind.call(window.setTimeout, window);
-  const clearTimeout = fnBind.call(window.clearTimeout, window);
-  const queueMicrotask = fnBind.call(window.queueMicrotask, window);
-  const perfNow =
-    window.performance && typeof window.performance.now === 'function'
-      ? fnBind.call(window.performance.now, window.performance)
-      : () => Date.now();
-
-  const MessageChannelCtor = window.MessageChannel;
-  const EventCtor = window.Event;
-  const InputEventCtor = window.InputEvent;
-  const KeyboardEventCtor = window.KeyboardEvent;
-  const PromiseCtor = window.Promise;
 
   // Brand-checked type guards (ZERO instanceof!)
   function isHTMLInputElement(el) {
@@ -225,7 +164,6 @@ export function captureNatives() {
     }
   }
 
-  // Brand-checked Event.prototype.type getter: returns null for non-Event objects
   function getEventType(e) {
     if (!e || typeof e !== 'object' || !rawGetEventType) return null;
     try {
@@ -569,8 +507,7 @@ export function captureNatives() {
   }
 
   return Object.freeze({
-    defineProperty,
-    getOwnPropertyDescriptor,
+    ...p,
     addEventListener,
     removeEventListener,
     dispatchEvent,
@@ -599,37 +536,6 @@ export function captureNatives() {
     focus,
     execCommand,
     containsNode,
-    portPostMessage,
-    portSetOnMessage,
-    WeakMapCtor,
-    weakMapGet,
-    weakMapSet,
-    weakMapDelete,
-    MapCtor,
-    mapGet,
-    mapSet,
-    mapDelete,
-    SetCtor,
-    setHas,
-    setAdd,
-    strSlice,
-    strTrim,
-    strToLowerCase,
-    strIncludes,
-    strCharCodeAt,
-    arrPush,
-    arrJoin,
-    mathMax,
-    mathMin,
-    setTimeout,
-    clearTimeout,
-    queueMicrotask,
-    perfNow,
-    MessageChannelCtor,
-    EventCtor,
-    InputEventCtor,
-    KeyboardEventCtor,
-    PromiseCtor,
     isHTMLInputElement,
     isHTMLTextAreaElement,
     isHTMLElement,

@@ -1,14 +1,16 @@
 import { ALLOWED_TECHNIQUES, MAX_EVENTS_PER_TAB, STORAGE_KEYS } from '../../shared/constants.js';
+import { sanitizeTag } from '../../shared/sanitize.js';
 import { originFromUrl } from '../../shared/url-utils.js';
 
-const SAFE_TAG_RE = /^[A-Z][A-Z0-9-]{0,24}$/;
-
-function sanitizeTag(raw) {
-  const s = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
-  return SAFE_TAG_RE.test(s) ? s : 'INPUT';
-}
-
 export function createTabStatsStore() {
+  // Serialize all session-storage read-modify-write mutations to prevent lost counts or tab resurrection
+  let opChain = Promise.resolve();
+  function enqueue(fn) {
+    const next = opChain.then(fn);
+    opChain = next.catch(() => {});
+    return next;
+  }
+
   async function getAllTabStates() {
     const data = await chrome.storage.session.get({ [STORAGE_KEYS.TAB_STATES]: {} });
     const map = data[STORAGE_KEYS.TAB_STATES];
@@ -21,55 +23,63 @@ export function createTabStatsStore() {
 
   async function getTabState(tabId) {
     if (typeof tabId !== 'number' || tabId < 0) return null;
+    await opChain;
     const all = await getAllTabStates();
     return all[String(tabId)] || null;
   }
 
-  async function resetTabState(tabId, { url, origin } = {}) {
-    if (typeof tabId !== 'number' || tabId < 0) return;
-    const all = await getAllTabStates();
-    const prev = all[String(tabId)] || {};
-    const nextUrl = url !== undefined ? url : prev.url || '';
-    all[String(tabId)] = {
-      url: nextUrl,
-      origin: origin !== undefined ? origin : originFromUrl(nextUrl) || prev.origin || '',
-      count: 0,
-      events: [],
-    };
-    await setAllTabStates(all);
-  }
-
-  async function recordTabEvent(tabId, { url, frameOrigin, technique, tag }) {
-    if (typeof tabId !== 'number' || tabId < 0) return;
-    const all = await getAllTabStates();
-    const key = String(tabId);
-    const cur = all[key] || {
-      url: url || '',
-      origin: originFromUrl(url) || frameOrigin || '',
-      count: 0,
-      events: [],
-    };
-    cur.count = (cur.count || 0) + 1;
-    const safeTechnique =
-      typeof technique === 'string' && ALLOWED_TECHNIQUES.has(technique) ? technique : 'paste';
-    cur.events = [
-      {
-        technique: safeTechnique,
-        tag: sanitizeTag(tag),
-        ts: Date.now(),
-      },
-      ...(Array.isArray(cur.events) ? cur.events : []),
-    ].slice(0, MAX_EVENTS_PER_TAB);
-    all[key] = cur;
-    await setAllTabStates(all);
-  }
-
-  async function deleteTabState(tabId) {
-    const all = await getAllTabStates();
-    if (all[String(tabId)]) {
-      delete all[String(tabId)];
+  function resetTabState(tabId, { url, origin } = {}) {
+    if (typeof tabId !== 'number' || tabId < 0) return Promise.resolve();
+    return enqueue(async () => {
+      const all = await getAllTabStates();
+      const prev = all[String(tabId)] || {};
+      const nextUrl = url !== undefined ? url : prev.url || '';
+      all[String(tabId)] = {
+        url: nextUrl,
+        origin: origin !== undefined ? origin : originFromUrl(nextUrl) || prev.origin || '',
+        count: 0,
+        events: [],
+      };
       await setAllTabStates(all);
-    }
+    });
+  }
+
+  function recordTabEvent(tabId, { url, frameOrigin, technique, tag }) {
+    if (typeof tabId !== 'number' || tabId < 0) return Promise.resolve();
+    return enqueue(async () => {
+      const all = await getAllTabStates();
+      const key = String(tabId);
+      const cur = all[key] || {
+        url: url || '',
+        origin: originFromUrl(url) || frameOrigin || '',
+        count: 0,
+        events: [],
+      };
+      cur.count = (cur.count || 0) + 1;
+      const safeTechnique =
+        typeof technique === 'string' && ALLOWED_TECHNIQUES.has(technique) ? technique : 'paste';
+      cur.events = [
+        {
+          technique: safeTechnique,
+          tag: sanitizeTag(tag),
+          ts: Date.now(),
+        },
+        ...(Array.isArray(cur.events) ? cur.events : []),
+      ].slice(0, MAX_EVENTS_PER_TAB);
+      all[key] = cur;
+      await setAllTabStates(all);
+    });
+  }
+
+  function deleteTabState(tabId) {
+    if (typeof tabId !== 'number' || tabId < 0) return Promise.resolve();
+    return enqueue(async () => {
+      const all = await getAllTabStates();
+      if (all[String(tabId)]) {
+        delete all[String(tabId)];
+        await setAllTabStates(all);
+      }
+    });
   }
 
   async function getTabUrl(tabId) {

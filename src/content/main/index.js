@@ -7,7 +7,7 @@ import { createKeyboardGuard, createShortcutMatchers, isModifierKey } from './ke
 import { createReversionGuard } from './reversion-fallback.js';
 import { installPasteGuards } from './paste-guard.js';
 
-// H4 Security Fix: No global Symbol.for sentinel on window (prevents pre-spoofing & fingerprinting).
+// H4 Security Fix: No global window sentinel (prevents pre-spoofing & fingerprinting).
 // Dynamic re-injection deduplication is enforced atomically in the ISOLATED world by script-registrar.js.
 const natives = captureNatives();
 const state = { enabled: true };
