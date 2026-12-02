@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MustPaste — Rules Dashboard</title>
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="MustPaste icon" class="logo" width="36" height="36" />
+        <div>
+          <h1 class="title">MustPaste Rules Dashboard</h1>
+          <p class="subtitle">Opt-in URL match rules — content scripts only inject on matching URLs.</p>
+        </div>
+      </div>
+
+      <div class="global-control">
+        <span id="dash-global-status" class="global-status status-active">Protection Active</span>
+        <label class="switch" title="Global Master Switch">
+          <input type="checkbox" id="dash-toggle-global" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi-card">
+        <div class="kpi-label">Total Rules</div>
+        <div class="kpi-value" id="kpi-total">0</div>
+        <div class="kpi-sub" id="kpi-enabled-sub">0 enabled · 0 disabled</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Attempts Neutralized</div>
+        <div class="kpi-value kpi-green" id="kpi-neutralized">0</div>
+        <div class="kpi-sub">Across all rules</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Used Rules</div>
+        <div class="kpi-value kpi-blue" id="kpi-used">0</div>
+        <div class="kpi-sub">Neutralized ≥ 1 block</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Unused Rules</div>
+        <div class="kpi-value kpi-muted" id="kpi-unused">0</div>
+        <div class="kpi-sub">Never matched a page</div>
+      </div>
+    </section>
+
+    <section class="panel add-panel">
+      <div class="panel-head">
+        <h2>Add URL Match Rule</h2>
+        <span id="dash-rule-preview" class="rule-preview" hidden></span>
+      </div>
+      <form id="dash-add-form" class="add-form" novalidate>
+        <input
+          id="dash-rule-input"
+          class="input input-mono"
+          type="text"
+          placeholder="example.com, *.bank.com, https://site.com/forms/*, or &lt;all_urls&gt;"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <input
+          id="dash-note-input"
+          class="input input-note"
+          type="text"
+          placeholder="Optional note (e.g. Banking login)"
+          autocomplete="off"
+        />
+        <button id="dash-btn-add" class="btn btn-primary" type="submit">+ Add Rule</button>
+      </form>
+      <div id="dash-rule-error" class="form-error" hidden></div>
+    </section>
+
+    <section class="panel toolbar-panel">
+      <div class="controls-grid">
+        <div class="field field-search">
+          <label for="dash-search">Search Rules</label>
+          <input
+            id="dash-search"
+            class="input"
+            type="search"
+            placeholder="Search by pattern or note..."
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="field">
+          <label for="dash-filter-status">Status</label>
+          <select id="dash-filter-status" class="select">
+            <option value="all">All Statuses</option>
+            <option value="enabled">Enabled</option>
+            <option value="disabled">Disabled</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="dash-filter-usage">Usage</label>
+          <select id="dash-filter-usage" class="select">
+            <option value="all">All Usage</option>
+            <option value="used">Used (Neutralized &gt; 0)</option>
+            <option value="matched">Matched Only (0 blocked)</option>
+            <option value="unused">Unused (Never matched)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="dash-sort">Sort By</label>
+          <select id="dash-sort" class="select">
+            <option value="neutralized_desc">Most Neutralized</option>
+            <option value="neutralized_asc">Least Neutralized</option>
+            <option value="last_used_desc">Recently Used</option>
+            <option value="created_desc">Newest First</option>
+            <option value="created_asc">Oldest First</option>
+            <option value="pattern_asc">Pattern (A → Z)</option>
+            <option value="pattern_desc">Pattern (Z → A)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="tester-row">
+        <div class="tester-input-wrap">
+          <label for="dash-url-tester">URL Collision Tester</label>
+          <input
+            id="dash-url-tester"
+            class="input input-mono"
+            type="text"
+            placeholder="Paste any URL (e.g. https://login.bank.com/auth) to highlight matching &amp; colliding rules..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+        <div id="dash-url-tester-summary" class="tester-summary" hidden></div>
+      </div>
+
+      <div class="meta-bar">
+        <span id="dash-showing-count" class="showing-count">Showing 0 of 0 rules</span>
+        <button id="dash-btn-reset-stats" class="btn btn-secondary" type="button">Reset Usage Stats</button>
+      </div>
+    </section>
+
+    <section class="panel table-panel">
+      <div class="table-wrap">
+        <table id="dash-rules-table" class="rules-table">
+          <thead>
+            <tr>
+              <th class="col-on">On</th>
+              <th class="col-pattern">URL Match Pattern &amp; Note</th>
+              <th class="col-usage">Usage</th>
+              <th class="col-count">Neutralized</th>
+              <th class="col-last">Last Used</th>
+              <th class="col-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="dash-rules-body">
+            <tr>
+              <td colspan="6" class="empty-cell">No rules configured yet.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script src="rules.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

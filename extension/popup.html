@@ -16,40 +16,35 @@
           <p class="subtitle">Opt-in form paste protection</p>
         </div>
       </div>
-      <span id="status-pill" class="pill pill-inactive">Inactive</span>
+      <div class="header-actions">
+        <span id="status-pill" class="pill pill-inactive">Inactive</span>
+        <button id="btn-open-dashboard" class="btn-icon-link" type="button" title="Open Rules Dashboard">Dashboard ↗</button>
+      </div>
     </header>
 
     <section class="card site-card">
       <div class="site-info">
         <div class="site-label">Current Website</div>
         <div class="origin" id="site-origin">Loading...</div>
-        <div class="site-match" id="site-match-status">No rule matches — script not injected</div>
+        <div class="site-match" id="site-match-status">No rules match — script not injected</div>
       </div>
       <button id="btn-site-action" class="btn-site btn-site-enable" type="button">+ Enable for this site</button>
     </section>
 
-    <section class="card rules-card">
+    <section class="card rules-card" id="matching-rules-card">
       <div class="section-head">
-        <span class="section-label">URL Match Rules</span>
-        <span id="rule-count" class="count-badge">0</span>
+        <div class="section-title-group">
+          <span class="section-label">Rules Matching This Site</span>
+          <span id="matching-count" class="count-badge">0</span>
+        </div>
+        <span id="collision-pill" class="collision-pill" hidden>2 overlapping</span>
       </div>
 
-      <form id="add-rule-form" class="add-rule-form" novalidate>
-        <input
-          id="rule-input"
-          class="rule-input"
-          type="text"
-          placeholder="example.com or https://*.bank.com/*"
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <button id="btn-add-rule" class="btn-add" type="submit">Add</button>
-      </form>
-      <div id="rule-error" class="rule-error" hidden></div>
-
-      <ul id="rules-list" class="rules-list">
-        <li class="rule-empty">No rules yet. MustPaste stays completely inactive until you add a site or pattern.</li>
+      <ul id="matching-rules-list" class="rules-list">
+        <li class="rule-empty">No rules match this site. MustPaste is not injected.</li>
       </ul>
+
+      <button id="btn-manage-all" class="btn-manage-all" type="button">Manage all 0 rules in Dashboard →</button>
     </section>
 
     <section class="card global-card">
@@ -68,7 +63,7 @@
     <section class="card stats-card">
       <div class="stats-header">
         <div>
-          <span class="stats-label">Blocked Attempts Neutralized</span>
+          <span class="stats-label">This Tab Neutralized</span>
           <div class="stats-count" id="blocked-count">0</div>
         </div>
         <button id="btn-reset" class="btn-reset" type="button">Reset</button>

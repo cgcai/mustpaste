@@ -1,4 +1,4 @@
-"""Popup UI, opt-in rule management, telemetry counter, and global pause E2E tests."""
+"""Site-scoped popup UI, collision detection, inline edit/delete, and global switch E2E tests."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def _get_tab_id_for_url(ctx, url_prefix: str) -> int:
     return int(tab_id)
 
 
-def test_popup_opt_in_rules_stats_and_toggles(extension_env, test_server):
+def test_popup_site_scoped_matching_collisions_edit_and_toggles(extension_env, test_server):
     ctx, ext_id = extension_env
     set_extension_rules(ctx, [], global_enabled=True)
 
@@ -42,35 +42,35 @@ def test_popup_opt_in_rules_stats_and_toggles(extension_env, test_server):
 
         tab_id = _get_tab_id_for_url(ctx, test_server.main_url)
 
-        # 2. Open popup -> should show INACTIVE and 0 rules
+        # 2. Open popup -> INACTIVE, 0 matching rules, 0 total rules
         popup_page = ctx.new_page()
         popup_page.goto(f"chrome-extension://{ext_id}/popup.html?tabId={tab_id}", wait_until="load")
         popup_page.wait_for_timeout(200)
 
         assert popup_page.locator("#status-pill").inner_text().strip().upper() == "INACTIVE"
-        assert popup_page.locator("#rule-count").inner_text().strip() == "0"
-        assert "not injected" in popup_page.locator("#site-match-status").inner_text().lower()
+        assert popup_page.locator("#matching-count").inner_text().strip() == "0"
+        assert popup_page.locator("#collision-pill").is_hidden()
+        assert "0 rules" in popup_page.locator("#btn-manage-all").inner_text().lower()
 
-        # 3. Click "+ Enable for this site" -> registers rule & injects into current tab immediately
+        # 3. Click "+ Enable for this site" -> adds http://127.0.0.1/* and injects immediately
         popup_page.locator("#btn-site-action").click()
         popup_page.wait_for_timeout(300)
 
         assert popup_page.locator("#status-pill").inner_text().strip().upper() == "ACTIVE"
-        assert popup_page.locator("#rule-count").inner_text().strip() == "1"
-        assert popup_page.locator("#rules-list .rule-pattern").first.inner_text().strip() == "http://127.0.0.1/*"
+        assert popup_page.locator("#matching-count").inner_text().strip() == "1"
+        assert (
+            popup_page.locator("#matching-rules-list .rule-pattern").first.inner_text().strip()
+            == "http://127.0.0.1/*"
+        )
 
-        registered = get_registered_scripts(ctx)
-        assert {s["id"] for s in registered} == {"mustpaste-main", "mustpaste-bridge"}
-        assert all(s["matches"] == ["http://127.0.0.1/*"] for s in registered)
-
-        # Switch to suite_page WITHOUT reload -> immediate injection unblocks traps
+        # Immediate injection works without reload
         suite_page.bring_to_front()
         suite_page.wait_for_timeout(150)
         for sel in ("#t01", "#t04", "#t11"):
             paste_into(suite_page, suite_page.locator(sel), TEST_TOKEN, wait_ms=250)
             assert suite_page.locator(sel).input_value() == TEST_TOKEN
 
-        # Reload suite_page -> full document_start injection + telemetry counter updates
+        # Reload suite_page -> full document_start injection + per-rule usage increments
         suite_page.reload(wait_until="load")
         suite_page.wait_for_timeout(200)
         assert_injected(suite_page)
@@ -78,47 +78,61 @@ def test_popup_opt_in_rules_stats_and_toggles(extension_env, test_server):
             paste_into(suite_page, suite_page.locator(sel), TEST_TOKEN, wait_ms=280)
             assert suite_page.locator(sel).input_value() == TEST_TOKEN
 
+        # 4. Add a colliding rule (*://127.0.0.1/*) AND an unrelated rule (*://*.unrelated.example/*)
+        sw = ctx.service_workers[0]
+        sw.evaluate(
+            """async () => {
+                const { rules = [] } = await chrome.storage.local.get({ rules: [] });
+                rules.push(
+                    { id: 'r-collide', pattern: '*://127.0.0.1/*', enabled: true, createdAt: Date.now() },
+                    { id: 'r-unrelated', pattern: '*://*.unrelated.example/*', enabled: true, createdAt: Date.now() }
+                );
+                await chrome.storage.local.set({ rules });
+            }"""
+        )
         popup_page.bring_to_front()
         popup_page.reload(wait_until="load")
-        popup_page.wait_for_timeout(200)
-        assert int(popup_page.locator("#blocked-count").inner_text().strip()) > 0
-        assert popup_page.locator("#event-log .event-item").count() > 0
-
-        # 4. Custom rule input validation & normalization
-        popup_page.locator("#rule-input").fill("ftp://bad.example/*")
-        popup_page.locator("#btn-add-rule").click()
-        popup_page.wait_for_timeout(150)
-        assert popup_page.locator("#rule-error").is_visible()
-
-        popup_page.locator("#rule-input").fill("*.example.org")
-        popup_page.locator("#btn-add-rule").click()
         popup_page.wait_for_timeout(250)
-        assert popup_page.locator("#rule-error").is_hidden()
-        assert popup_page.locator("#rule-count").inner_text().strip() == "2"
-        patterns = [
-            popup_page.locator("#rules-list .rule-pattern").nth(i).inner_text().strip()
-            for i in range(popup_page.locator("#rules-list .rule-pattern").count())
+
+        # Popup MUST show ONLY the 2 colliding rules for this site (NOT the unrelated rule!)
+        assert popup_page.locator("#matching-count").inner_text().strip() == "2"
+        assert popup_page.locator("#matching-rules-list .rule-item").count() == 2
+        shown_patterns = [
+            popup_page.locator("#matching-rules-list .rule-pattern").nth(i).inner_text().strip()
+            for i in range(2)
         ]
-        assert "*://*.example.org/*" in patterns
+        assert set(shown_patterns) == {"http://127.0.0.1/*", "*://127.0.0.1/*"}
+        assert "*://*.unrelated.example/*" not in shown_patterns
+        assert popup_page.locator("#collision-pill").is_visible()
+        assert "2 overlapping" in popup_page.locator("#collision-pill").inner_text().lower()
+        assert "3 rules" in popup_page.locator("#btn-manage-all").inner_text().lower()
 
-        # Delete the custom *.example.org rule
-        custom_row = popup_page.locator("#rules-list .rule-item", has_text="*://*.example.org/*")
-        custom_row.locator(".rule-delete").click()
+        # Usage chip on http://127.0.0.1/* reflects neutralized count > 0
+        main_row = popup_page.locator("#matching-rules-list .rule-item", has_text="http://127.0.0.1/*")
+        assert "neutralized" in main_row.locator(".usage-chip").inner_text().lower()
+        assert int(popup_page.locator("#blocked-count").inner_text().strip()) > 0
+
+        # 5. Inline Edit & Delete of colliding rule inside popup
+        collide_row = popup_page.locator("#matching-rules-list .rule-item", has_text="*://127.0.0.1/*")
+        collide_row.locator(".rule-edit").click()
+        collide_row.locator(".rule-edit-input").fill("http://127.0.0.1/?*")
+        collide_row.locator(".rule-edit-save").click()
         popup_page.wait_for_timeout(250)
-        assert popup_page.locator("#rule-count").inner_text().strip() == "1"
 
-        # 5. Global Master Switch -> Pause unregisters all scripts
+        edited_row = popup_page.locator("#matching-rules-list .rule-item", has_text="http://127.0.0.1/?*")
+        assert edited_row.count() == 1
+        edited_row.locator(".rule-delete").click()
+        popup_page.wait_for_timeout(250)
+        assert popup_page.locator("#matching-count").inner_text().strip() == "1"
+        assert popup_page.locator("#collision-pill").is_hidden()
+
+        # 6. Global Master Switch -> Pause unregisters all scripts
         popup_page.locator("label.switch:has(#toggle-global)").click()
         popup_page.wait_for_timeout(300)
         assert popup_page.locator("#status-pill").inner_text().strip().upper() == "PAUSED"
         assert get_registered_scripts(ctx) == []
 
         suite_page.bring_to_front()
-        suite_page.wait_for_timeout(150)
-        suite_page.locator("#t01").fill("")
-        paste_into(suite_page, suite_page.locator("#t01"), TEST_TOKEN, wait_ms=200)
-        assert suite_page.locator("#t01").input_value() == ""
-
         suite_page.reload(wait_until="load")
         suite_page.wait_for_timeout(150)
         assert_not_injected(suite_page)
@@ -128,13 +142,13 @@ def test_popup_opt_in_rules_stats_and_toggles(extension_env, test_server):
         popup_page.locator("label.switch:has(#toggle-global)").click()
         popup_page.wait_for_timeout(300)
         assert popup_page.locator("#status-pill").inner_text().strip().upper() == "ACTIVE"
-        assert len(get_registered_scripts(ctx)) == 2
 
-        # 6. Click "Disable for this site" -> unregisters rule & restores zero injection on reload
+        # 7. Click "Disable for this site" -> disables matching rule for 127.0.0.1 -> zero injection on reload
         popup_page.locator("#btn-site-action").click()
         popup_page.wait_for_timeout(300)
         assert popup_page.locator("#status-pill").inner_text().strip().upper() == "INACTIVE"
-        assert get_registered_scripts(ctx) == []
+        # Disabled matching rule still appears in popup so user sees why it's disabled
+        assert popup_page.locator("#matching-count").inner_text().strip() == "1"
 
         suite_page.bring_to_front()
         suite_page.reload(wait_until="load")

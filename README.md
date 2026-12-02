@@ -7,7 +7,8 @@
 ## Features
 
 - **Opt-In by Default (True Zero-Injection No-Op)**: Ships with **no static `content_scripts`** and **zero default rules**. Until a page's URL matches an enabled rule, MustPaste registers no content scripts and injects **zero JavaScript and zero CSS** into the page.
-- **Flexible URL Match Rules**: Add sites with one click from the popup (`+ Enable for this site`) or enter custom patterns — supports domains (`example.com` → `*://example.com/*`), subdomain wildcards (`*.bank.com` → `*://*.bank.com/*`), path prefixes (`https://site.com/forms/*`), or `<all_urls>`.
+- **Site-Scoped Popup with Collision Visibility**: The extension popup stays focused on the current site — showing only the rules matching the active tab (including disabled matches and an **overlapping/collision badge** when multiple wildcard rules match the same URL), per-rule usage badges, inline edit/delete, and a one-click button to open the full Dashboard.
+- **Full-Page Rules Dashboard (`dashboard.html` / Options)**: Manage large rule lists with summary KPIs, live search (pattern + notes), status & usage filters (`Used`, `Matched Only`, `Unused`), 7 sort modes (neutralized count, recently used, created date, pattern A–Z/Z–A), a **URL Collision Tester**, and inline editing that preserves usage statistics.
 - **Defeats 29 known paste-blocking techniques** on opted-in sites across classic inline attributes, DOM Level 0/2 listeners, capture-phase window blockers, keyboard shortcut traps, modifier-key `readOnly`/`blur` traps, `beforeinput` cancellation, `InputEvent.inputType` checks, length-delta reversion, React-18-style async controlled state rejection, `contenteditable` + `user-select: none`, open & closed Shadow DOM, same-origin / `srcdoc` / cross-origin iframes, `contextmenu` blocking, and adversarial prototype tampering.
 - **Zero interference with normal forms**: Preserves normal typing, other shortcuts (`Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+Z`, custom `Ctrl+S`), input formatters/masks (e.g., phone number masks), `input`/`change`/`submit` events, mid-string cursor & selection replacement, and global non-form `document.body` paste handlers.
 - **Global Master Switch & Live Controls**: Pause or resume all rules globally, toggle or delete individual rules, and view live neutralized-attempt counts per tab.
@@ -105,12 +106,13 @@ uv run playwright install chromium
 uv run pytest -v
 ```
 
-The automated suite launches real Chromium (`channel="chromium"`) and runs **70 tests** across 5 modules:
+The automated suite launches real Chromium (`channel="chromium"`) and runs **72 tests** across 6 modules:
 - **`tests/test_baseline_blocks.py`** (30 tests): Proves every trap genuinely blocks real `Control+v` / `Shift+Insert` paste without MustPaste.
 - **`tests/test_opt_in_zero_injection.py`** (4 tests): Proves zero scripts are registered on default install, non-matching hosts (`127.0.0.2`) receive zero script/CSS injection (all native prototypes untouched `[native code]`), removing rules restores zero injection on reload, and rule normalization/validation works accurately.
 - **`tests/test_mustpaste_unblocks.py`** (29 tests): Proves every trap is defeated when opted in via a matching rule.
 - **`tests/test_no_regressions.py`** (6 tests): Proves normal forms, shortcuts, masks, and non-form global paste remain untouched.
-- **`tests/test_popup_and_settings.py`** (1 E2E flow): Proves the full opt-in popup UI workflow (Inactive → Enable for this site → live injection → reload telemetry → custom rule validation/add/delete → Global pause/resume → Disable for this site → zero injection restored).
+- **`tests/test_popup_and_settings.py`** (1 E2E flow): Proves the site-scoped popup workflow (showing only matching rules, highlighting collisions, inline edit/delete, usage chips, Global Master Switch, and Disable for this site).
+- **`tests/test_dashboard.py`** (2 E2E flows): Proves the full Rules Dashboard (KPIs, real per-rule usage tracking, add/edit/toggle/delete with stats preservation, search, status/usage filters, sorting, and URL Collision Tester).
 
 ### 2. Interactive Browser Testbed
 To manually test MustPaste in your own Chrome browser:

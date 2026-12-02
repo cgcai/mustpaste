@@ -174,15 +174,77 @@
     return pathRe.test(fullPath);
   }
 
+  function normalizeRuleRecord(rule) {
+    const now = Date.now();
+    const createdAt = Number(rule && rule.createdAt) || now;
+    const updatedAt = Number(rule && rule.updatedAt) || createdAt;
+    return {
+      id: String((rule && rule.id) || 'rule_' + now),
+      pattern: String((rule && rule.pattern) || ''),
+      enabled: rule && rule.enabled !== undefined ? Boolean(rule.enabled) : true,
+      note: rule && typeof rule.note === 'string' ? rule.note : '',
+      createdAt,
+      updatedAt,
+      neutralizedCount: Math.max(0, Number(rule && rule.neutralizedCount) || 0),
+      matchCount: Math.max(0, Number(rule && rule.matchCount) || 0),
+      lastMatchedAt: rule && rule.lastMatchedAt ? Number(rule.lastMatchedAt) : null,
+      lastNeutralizedAt: rule && rule.lastNeutralizedAt ? Number(rule.lastNeutralizedAt) : null,
+    };
+  }
+
   function findMatchingRules(url, rules) {
     if (!url || !Array.isArray(rules)) return [];
     return rules.filter((r) => r && r.enabled && urlMatchesPattern(url, r.pattern));
+  }
+
+  function findAllMatchingRules(url, rules) {
+    if (!url || !Array.isArray(rules)) return [];
+    return rules
+      .filter((r) => r && urlMatchesPattern(url, r.pattern))
+      .map(normalizeRuleRecord)
+      .sort((a, b) => {
+        if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+        if (b.neutralizedCount !== a.neutralizedCount) {
+          return b.neutralizedCount - a.neutralizedCount;
+        }
+        return a.pattern.localeCompare(b.pattern);
+      });
+  }
+
+  function getRuleUsageStatus(rule) {
+    const n = Number(rule && rule.neutralizedCount) || 0;
+    const m = Number(rule && rule.matchCount) || 0;
+    if (n > 0) return 'used';
+    if (m > 0) return 'matched';
+    return 'unused';
+  }
+
+  function formatRelativeTime(ts) {
+    if (!ts) return 'Never';
+    const diffMs = Math.max(0, Date.now() - Number(ts));
+    const sec = Math.floor(diffMs / 1000);
+    if (sec < 60) return 'Just now';
+    const min = Math.floor(sec / 60);
+    if (min < 60) return `${min}m ago`;
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return `${hr}h ago`;
+    const days = Math.floor(hr / 24);
+    if (days < 30) return `${days}d ago`;
+    try {
+      return new Date(Number(ts)).toLocaleDateString();
+    } catch (_) {
+      return `${days}d ago`;
+    }
   }
 
   self.MustPasteRules = {
     normalizeRulePattern,
     defaultRuleForUrl,
     urlMatchesPattern,
+    normalizeRuleRecord,
     findMatchingRules,
+    findAllMatchingRules,
+    getRuleUsageStatus,
+    formatRelativeTime,
   };
 })();
