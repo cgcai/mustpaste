@@ -294,7 +294,13 @@
     renderMatchingRules(matching);
 
     const total = Number(state.totalRuleCount) || 0;
-    btnManageAll.textContent = `Manage all ${total} rule${total === 1 ? '' : 's'} in Dashboard →`;
+    if (total === 0) {
+      btnManageAll.textContent = 'Open Rules Dashboard →';
+    } else if (total === 1) {
+      btnManageAll.textContent = 'Manage 1 rule in Dashboard →';
+    } else {
+      btnManageAll.textContent = `Manage all ${total} rules in Dashboard →`;
+    }
 
     toggleGlobal.checked = Boolean(state.globalEnabled);
     blockedCountEl.textContent = String(state.count || 0);
@@ -334,8 +340,29 @@
     if (resp) render(resp);
   }
 
-  function openDashboard() {
-    sendRuntimeMessage({ type: 'OPEN_DASHBOARD' });
+  async function openDashboard() {
+    const dashboardUrl = chrome.runtime.getURL('dashboard.html');
+    try {
+      if (chrome.runtime && typeof chrome.runtime.openOptionsPage === 'function') {
+        await chrome.runtime.openOptionsPage();
+        return;
+      }
+    } catch (_) {}
+    try {
+      const existingTabs = await chrome.tabs.query({ url: dashboardUrl });
+      if (existingTabs && existingTabs[0] && typeof existingTabs[0].id === 'number') {
+        await chrome.tabs.update(existingTabs[0].id, { active: true });
+        if (typeof existingTabs[0].windowId === 'number') {
+          await chrome.windows.update(existingTabs[0].windowId, { focused: true });
+        }
+        return;
+      }
+    } catch (_) {}
+    try {
+      await chrome.tabs.create({ url: dashboardUrl });
+    } catch (_) {
+      sendRuntimeMessage({ type: 'OPEN_DASHBOARD' });
+    }
   }
 
   btnOpenDashboard.addEventListener('click', openDashboard);

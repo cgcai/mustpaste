@@ -50,7 +50,17 @@ def test_popup_site_scoped_matching_collisions_edit_and_toggles(extension_env, t
         assert popup_page.locator("#status-pill").inner_text().strip().upper() == "INACTIVE"
         assert popup_page.locator("#matching-count").inner_text().strip() == "0"
         assert popup_page.locator("#collision-pill").is_hidden()
-        assert "0 rules" in popup_page.locator("#btn-manage-all").inner_text().lower()
+        assert popup_page.locator("#btn-manage-all").inner_text().strip() == "Open Rules Dashboard →"
+
+        # Clicking the Manage/Dashboard button with 0 rules MUST open dashboard.html (not a no-op!)
+        with ctx.expect_page(timeout=5000) as dash_page_info:
+            popup_page.locator("#btn-manage-all").click()
+        opened_dash = dash_page_info.value
+        opened_dash.wait_for_load_state("load")
+        assert opened_dash.url == f"chrome-extension://{ext_id}/dashboard.html"
+        assert opened_dash.locator("#kpi-total").inner_text().strip() == "0"
+        opened_dash.close()
+        popup_page.bring_to_front()
 
         # 3. Click "+ Enable for this site" -> adds http://127.0.0.1/* and injects immediately
         popup_page.locator("#btn-site-action").click()
