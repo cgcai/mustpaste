@@ -98,7 +98,10 @@ def set_extension_rules(
     sw = ctx.service_workers[0]
     sw.evaluate(
         """async ({ rules, globalEnabled }) => {
-            await chrome.storage.local.set({ globalEnabled, rules });
+            await chrome.storage.local.set({ schemaVersion: 2, globalEnabled, rules });
+            if (rules.length === 0 && chrome.storage.sync) {
+                await chrome.storage.sync.clear();
+            }
         }""",
         {"rules": rules, "globalEnabled": global_enabled},
     )

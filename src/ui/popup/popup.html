@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MustPaste</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon32.png" alt="MustPaste icon" class="logo" width="28" height="28" />
+        <div>
+          <h1 class="title">MustPaste</h1>
+          <p class="subtitle">Opt-in form paste protection</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="status-pill" class="pill pill-inactive">Inactive</span>
+        <button id="btn-open-dashboard" class="btn-icon-link" type="button" title="Open Rules Dashboard">Dashboard ↗</button>
+      </div>
+    </header>
+
+    <section class="card site-card">
+      <div class="site-info">
+        <div class="site-label">Current Website</div>
+        <div class="origin" id="site-origin">Loading...</div>
+        <div class="site-match" id="site-match-status">No rules match — script not injected</div>
+      </div>
+      <button id="btn-site-action" class="btn-site btn-site-enable" type="button">+ Enable for this site</button>
+    </section>
+
+    <section class="card rules-card" id="matching-rules-card">
+      <div class="section-head">
+        <div class="section-title-group">
+          <span class="section-label">Rules Matching This Site</span>
+          <span id="matching-count" class="count-badge">0</span>
+        </div>
+        <span id="collision-pill" class="collision-pill" hidden>2 overlapping</span>
+      </div>
+
+      <ul id="matching-rules-list" class="rules-list">
+        <li class="rule-empty">No rules match this site. MustPaste is not injected.</li>
+      </ul>
+
+      <button id="btn-manage-all" class="btn-manage-all" type="button">Open Rules Dashboard →</button>
+    </section>
+
+    <section class="card global-card">
+      <div class="control-row">
+        <div class="control-text">
+          <div class="control-label">Global Master Switch</div>
+          <div class="control-desc">Pause or resume all active rules</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="toggle-global" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </section>
+
+    <section class="card stats-card">
+      <div class="stats-header">
+        <div>
+          <span class="stats-label">This Tab Neutralized</span>
+          <div class="stats-count" id="blocked-count">0</div>
+        </div>
+        <button id="btn-reset" class="btn-reset" type="button">Reset</button>
+      </div>
+
+      <div class="log-container">
+        <div class="log-title">Recent Interceptions</div>
+        <ul id="event-log" class="event-log">
+          <li class="event-empty">No paste-blocking attempts detected on this tab yet.</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

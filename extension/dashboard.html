@@ -138,8 +138,18 @@
 
       <div class="meta-bar">
         <span id="dash-showing-count" class="showing-count">Showing 0 of 0 rules</span>
-        <button id="dash-btn-reset-stats" class="btn btn-secondary" type="button">Reset Usage Stats</button>
+        <div class="meta-actions">
+          <select id="dash-import-mode" class="select select-compact" title="Import mode">
+            <option value="merge">Import: Merge</option>
+            <option value="replace">Import: Replace</option>
+          </select>
+          <button id="dash-btn-import" class="btn btn-secondary" type="button">Import JSON</button>
+          <input id="dash-import-file" type="file" accept=".json,application/json" hidden />
+          <button id="dash-btn-export" class="btn btn-secondary" type="button">Export JSON</button>
+          <button id="dash-btn-reset-stats" class="btn btn-secondary" type="button">Reset Usage Stats</button>
+        </div>
       </div>
+      <div id="dash-io-status" class="io-status" hidden></div>
     </section>
 
     <section class="panel table-panel">
@@ -165,7 +175,6 @@
     </section>
   </div>
 
-  <script src="rules.js"></script>
   <script src="dashboard.js"></script>
 </body>
 </html>
