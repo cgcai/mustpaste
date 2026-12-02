@@ -1,0 +1,16 @@
+[project]
+name = "mustpaste"
+version = "1.0.0"
+description = "Chrome extension that prevents websites from blocking paste in web forms, plus a comprehensive validation suite."
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "playwright>=1.50.0",
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

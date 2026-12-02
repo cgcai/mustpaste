@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MustPaste — Paste-Blocking Test Suite</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="hero">
+      <div>
+        <h1>MustPaste — Paste-Blocking Test Suite</h1>
+        <p>24+ real-world techniques websites use to block Ctrl+V / paste in web forms, plus non-interference regression checks.</p>
+      </div>
+      <div class="scoreboard">
+        <div class="score-box">
+          <div class="score-val" id="score-passed">0</div>
+          <div class="score-label">Passed</div>
+        </div>
+        <div class="score-box">
+          <div class="score-val" id="score-total" style="color: #60a5fa;">26</div>
+          <div class="score-label">Traps</div>
+        </div>
+      </div>
+    </header>
+
+    <section class="toolbar">
+      <div class="tool-card">
+        <label for="clipboard-source">Test Clipboard Source (select &amp; Ctrl+C, or click Copy)</label>
+        <div class="tool-row">
+          <textarea id="clipboard-source" rows="1">MustPaste-2026!@#</textarea>
+          <button type="button" id="btn-copy-token" class="btn">Copy Token</button>
+          <button type="button" id="btn-reset-all" class="btn btn-secondary">Reset All</button>
+        </div>
+      </div>
+      <div class="tool-card">
+        <label for="control-input">Control Input (Unblocked Baseline)</label>
+        <input id="control-input" type="text" placeholder="Ctrl+V should always work here" />
+      </div>
+    </section>
+
+    <!-- GROUP A: paste Event Blocking -->
+    <section class="section">
+      <div class="section-header">
+        <h2>Group A — <code>paste</code> Event Blocking</h2>
+        <p>Inline attributes, IDL properties, capture/bubble listeners, legacy returnValue, EventListener objects, delegation, MutationObserver enforcement, and async clearers.</p>
+      </div>
+      <div class="grid">
+        <div class="card" data-test="T01" data-status="ready">
+          <div class="card-head"><span class="test-id">T01</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Inline <code>onpaste="return false"</code></div>
+          <div class="card-desc">Classic HTML attribute returning false.</div>
+          <input id="t01" type="text" onpaste="return false" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T02" data-status="ready">
+          <div class="card-head"><span class="test-id">T02</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Inline <code>onpaste="event.preventDefault()"</code></div>
+          <div class="card-desc">Password field with inline preventDefault().</div>
+          <input id="t02" type="password" onpaste="event.preventDefault()" placeholder="Paste password here" />
+        </div>
+
+        <div class="card" data-test="T03" data-status="ready">
+          <div class="card-head"><span class="test-id">T03</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">IDL property <code>el.onpaste = () =&gt; false</code></div>
+          <div class="card-desc">DOM Level 0 handler assigned via JS.</div>
+          <input id="t03" type="password" placeholder="Paste password here" />
+        </div>
+
+        <div class="card" data-test="T04" data-status="ready">
+          <div class="card-head"><span class="test-id">T04</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>addEventListener('paste')</code> (Bubble)</div>
+          <div class="card-desc">Element bubble-phase paste cancellation.</div>
+          <input id="t04" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T05" data-status="ready">
+          <div class="card-head"><span class="test-id">T05</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>window.addEventListener('paste', ..., true)</code></div>
+          <div class="card-desc">Window capture-phase paste blocker.</div>
+          <input id="t05" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T06" data-status="ready">
+          <div class="card-head"><span class="test-id">T06</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Legacy <code>e.returnValue = false</code></div>
+          <div class="card-desc">Cancels paste using deprecated returnValue setter.</div>
+          <input id="t06" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T07" data-status="ready">
+          <div class="card-head"><span class="test-id">T07</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">EventListener <code>{ handleEvent(e) }</code></div>
+          <div class="card-desc">Object listener implementing handleEvent.</div>
+          <input id="t07" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T08" data-status="ready">
+          <div class="card-head"><span class="test-id">T08</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Delegated <code>document</code> paste handler</div>
+          <div class="card-desc">jQuery/React-root style delegated blocking.</div>
+          <input id="t08" class="t08-block" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T09" data-status="ready">
+          <div class="card-head"><span class="test-id">T09</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Dynamic Input + Focus + MutationObserver</div>
+          <div class="card-desc">Inserted dynamically; re-adds onpaste if removed.</div>
+          <div id="t09-slot"></div>
+        </div>
+
+        <div class="card" data-test="T10" data-status="ready">
+          <div class="card-head"><span class="test-id">T10</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Async <code>setTimeout</code> Clear on <code>paste</code></div>
+          <div class="card-desc">Doesn't preventDefault; wipes value via setTimeout(0).</div>
+          <input id="t10" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+      </div>
+    </section>
+
+    <!-- GROUP B: Keyboard Event Blocking -->
+    <section class="section">
+      <div class="section-header">
+        <h2>Group B — Keyboard Event Blocking (<code>keydown</code> / <code>keyup</code>)</h2>
+        <p>Blocking Ctrl+V, Cmd+V, Shift+Insert, keyup clearing, and modifier-key readOnly/blur traps.</p>
+      </div>
+      <div class="grid">
+        <div class="card" data-test="T11" data-status="ready">
+          <div class="card-head"><span class="test-id">T11</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>keydown</code> Ctrl+V / Cmd+V <code>preventDefault()</code></div>
+          <div class="card-desc">Checks e.key, e.code, and e.keyCode === 86.</div>
+          <input id="t11" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T12" data-status="ready">
+          <div class="card-head"><span class="test-id">T12</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Inline <code>onkeydown</code> returning false</div>
+          <div class="card-desc">HTML onkeydown attribute blocking Ctrl+V.</div>
+          <input id="t12" type="text" onkeydown="if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') return false;" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T13" data-status="ready">
+          <div class="card-head"><span class="test-id">T13</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>keydown</code> Shift+Insert blocker</div>
+          <div class="card-desc">Blocks Shift+Insert paste shortcut.</div>
+          <input id="t13" type="text" placeholder="Paste here (Shift+Insert)" />
+        </div>
+
+        <div class="card" data-test="T14" data-status="ready">
+          <div class="card-head"><span class="test-id">T14</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>keyup</code> Ctrl+V value clearer</div>
+          <div class="card-desc">Clears input value on keyup after Ctrl+V.</div>
+          <input id="t14" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T15" data-status="ready">
+          <div class="card-head"><span class="test-id">T15</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Modifier-Key <code>readOnly</code> + <code>blur()</code> Trap</div>
+          <div class="card-desc">Sets readOnly=true and blurs on Control/Meta keydown.</div>
+          <input id="t15" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+      </div>
+    </section>
+
+    <!-- GROUP C: Modern beforeinput & input Heuristic Blocking -->
+    <section class="section">
+      <div class="section-header">
+        <h2>Group C — <code>beforeinput</code> &amp; <code>input</code> Heuristic Blocking</h2>
+        <p>Modern inputType checks, vanilla length-delta reversion, and React-18-style async controlled state rejection.</p>
+      </div>
+      <div class="grid">
+        <div class="card" data-test="T16" data-status="ready">
+          <div class="card-head"><span class="test-id">T16</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>beforeinput</code> <code>insertFromPaste</code></div>
+          <div class="card-desc">Cancels beforeinput when inputType is insertFromPaste.</div>
+          <input id="t16" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T17" data-status="ready">
+          <div class="card-head"><span class="test-id">T17</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>input</code> event <code>inputType === 'insertFromPaste'</code></div>
+          <div class="card-desc">Reverts value inside input listener if inputType is paste.</div>
+          <input id="t17" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T18" data-status="ready">
+          <div class="card-head"><span class="test-id">T18</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>input</code> Length-Delta (&gt; 1 char) Reversion</div>
+          <div class="card-desc">Reverts value whenever length jumps by more than 1 char.</div>
+          <input id="t18" type="text" placeholder="Paste here (Ctrl+V)" />
+        </div>
+
+        <div class="card" data-test="T19" data-status="ready">
+          <div class="card-head"><span class="test-id">T19</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Async Controlled State (React-18 Style) Blocker</div>
+          <div class="card-desc">Microtask-batched state rejects delta &gt; 1 and re-renders DOM.</div>
+          <input id="t19" type="text" placeholder="Paste here (Ctrl+V)" />
+          <div class="mirror">Internal state: <strong id="t19-state-mirror">(empty)</strong></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- GROUP D: Special Inputs, ContentEditable, ContextMenu, Shadow DOM, Iframes & Tampered -->
+    <section class="section">
+      <div class="section-header">
+        <h2>Group D — Special Inputs, ContentEditable, Shadow DOM, Iframes &amp; Tampered Prototypes</h2>
+        <p>Multiline textarea, email input, contenteditable + user-select:none, open/closed Shadow DOM, same-origin/srcdoc/cross-origin iframes, contextmenu, and prototype tampering.</p>
+      </div>
+      <div class="grid">
+        <div class="card" data-test="T20a" data-status="ready">
+          <div class="card-head"><span class="test-id">T20a</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>&lt;textarea&gt;</code> Multiline Paste Block</div>
+          <div class="card-desc">Inline onpaste + beforeinput blocker on textarea.</div>
+          <textarea id="t20a" onpaste="return false" placeholder="Paste multiline text here"></textarea>
+        </div>
+
+        <div class="card" data-test="T20b" data-status="ready">
+          <div class="card-head"><span class="test-id">T20b</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>&lt;input type="email"&gt;</code> + Length-Delta</div>
+          <div class="card-desc">Tests selectionStart === null edge case with delta blocker.</div>
+          <input id="t20b" type="email" onpaste="return false" placeholder="Paste email here" />
+        </div>
+
+        <div class="card" data-test="T21" data-status="ready">
+          <div class="card-head"><span class="test-id">T21</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>contenteditable</code> + <code>user-select: none</code></div>
+          <div class="card-desc">Blocks paste, beforeinput, keydown + CSS user-select: none.</div>
+          <div id="t21" class="editable-box" contenteditable="true" style="user-select: none; -webkit-user-select: none;"></div>
+        </div>
+
+        <div class="card" data-test="T22a" data-status="ready">
+          <div class="card-head"><span class="test-id">T22a</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Open Shadow DOM Input</div>
+          <div class="card-desc">Web Component with open shadowRoot blocking paste + keydown.</div>
+          <mp-open-shadow id="t22a-host"></mp-open-shadow>
+        </div>
+
+        <div class="card" data-test="T22b" data-status="ready">
+          <div class="card-head"><span class="test-id">T22b</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Closed Shadow DOM Input</div>
+          <div class="card-desc">Web Component with closed shadowRoot (host.shadowRoot === null).</div>
+          <mp-closed-shadow id="t22b-host"></mp-closed-shadow>
+        </div>
+
+        <div class="card" data-test="T23a" data-status="ready">
+          <div class="card-head"><span class="test-id">T23a</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Same-Origin <code>&lt;iframe&gt;</code></div>
+          <div class="card-desc">Blocks onpaste, keydown, and beforeinput inside same-origin frame.</div>
+          <iframe id="frame-same-origin" class="test-frame" src="same-origin-frame.html" title="Same-origin test frame"></iframe>
+        </div>
+
+        <div class="card" data-test="T23b" data-status="ready">
+          <div class="card-head"><span class="test-id">T23b</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>&lt;iframe srcdoc&gt;</code></div>
+          <div class="card-desc">Srcdoc iframe blocking onpaste and keydown.</div>
+          <iframe id="frame-srcdoc" class="test-frame" title="Srcdoc test frame" srcdoc="<!DOCTYPE html><html><head><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#1e293b;padding:6px;font-family:ui-monospace,monospace}input{width:100%;height:38px;padding:8px 10px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:6px;font-size:13px;font-family:inherit}</style></head><body><input id='t23b' type='text' placeholder='srcdoc iframe paste blocked' onpaste='return false' /><script>document.getElementById('t23b').addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='v')e.preventDefault();});</script></body></html>"></iframe>
+        </div>
+
+        <div class="card" data-test="T23c" data-status="ready">
+          <div class="card-head"><span class="test-id">T23c</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Cross-Origin <code>&lt;iframe&gt;</code></div>
+          <div class="card-desc">Different port (= cross-origin) with paste + keydown + beforeinput + delta.</div>
+          <iframe id="frame-cross-origin" class="test-frame" title="Cross-origin test frame"></iframe>
+        </div>
+
+        <div class="card" data-test="T24a" data-status="ready">
+          <div class="card-head"><span class="test-id">T24a</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title"><code>contextmenu</code> (Right-Click Paste) Blocker</div>
+          <div class="card-desc">Blocks right-click contextmenu on form input.</div>
+          <input id="t24a" type="text" oncontextmenu="return false" placeholder="Right-click contextmenu test" />
+        </div>
+
+        <div class="card" data-test="T24b" data-status="ready">
+          <div class="card-head"><span class="test-id">T24b</span><span class="badge badge-ready">Ready</span></div>
+          <div class="card-title">Tampered Prototypes Iframe</div>
+          <div class="card-desc">Monkey-patches stopImmediatePropagation &amp; DataTransfer.getData.</div>
+          <iframe id="frame-tampered" class="test-frame" src="tampered-frame.html" title="Tampered prototype test frame"></iframe>
+        </div>
+      </div>
+    </section>
+
+    <!-- GROUP E: Regression & Non-Interference Fixtures -->
+    <section class="section">
+      <div class="section-header">
+        <h2>Group E — Non-Interference &amp; Regression Fixtures</h2>
+        <p>Ensures normal typing, other shortcuts (Ctrl+A/C/X/Z/S), phone formatters, form submission, mid-string paste, and non-form global paste remain intact.</p>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="card-head"><span class="test-id">R01</span><span class="badge badge-ready">Regression</span></div>
+          <div class="card-title">Normal Typing &amp; Editing</div>
+          <input id="r01-typing" type="text" placeholder="Type normally here" />
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="test-id">R02</span><span class="badge badge-ready">Regression</span></div>
+          <div class="card-title">Other Shortcuts (Ctrl+A/C/X/Z &amp; Ctrl+S)</div>
+          <input id="r02-shortcuts" type="text" placeholder="Shortcuts test" />
+          <div class="mirror">Ctrl+S count: <strong id="r02-ctrls-mirror">0</strong></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="test-id">R03</span><span class="badge badge-ready">Regression</span></div>
+          <div class="card-title">Phone Number Formatter (Mask)</div>
+          <input id="r03-phone-mask" type="text" placeholder="Paste 5551234567" />
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="test-id">R04</span><span class="badge badge-ready">Regression</span></div>
+          <div class="card-title">Form Events (<code>input</code>, <code>change</code>, <code>submit</code>)</div>
+          <form id="r04-form">
+            <div class="tool-row">
+              <input id="r04-input" name="secret" type="text" placeholder="Paste &amp; submit" />
+              <button type="submit" id="r04-submit" class="btn btn-secondary">Submit</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="test-id">R05</span><span class="badge badge-ready">Regression</span></div>
+          <div class="card-title">Mid-String Cursor &amp; Selection Replace</div>
+          <input id="r05-prefilled" type="text" value="Hello World" />
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="test-id">R06</span><span class="badge badge-ready">Regression</span></div>
+          <div class="card-title">Global Non-Form Paste (<code>document.body</code>)</div>
+          <div class="card-desc">When no input is focused, page still receives global paste events.</div>
+          <div class="mirror">Last global paste: <strong id="r06-global-mirror">(none)</strong></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="suite.js"></script>
+</body>
+</html>

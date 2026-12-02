@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MustPaste</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon32.png" alt="MustPaste icon" class="logo" width="28" height="28" />
+        <div>
+          <h1 class="title">MustPaste</h1>
+          <p class="subtitle">Form paste protection</p>
+        </div>
+      </div>
+      <span id="status-pill" class="pill pill-active">Active</span>
+    </header>
+
+    <section class="controls">
+      <div class="control-row">
+        <div class="control-text">
+          <div class="control-label">Global Protection</div>
+          <div class="control-desc">Unblock paste on all websites</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="toggle-global" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="control-row" id="site-row">
+        <div class="control-text">
+          <div class="control-label">This Website</div>
+          <div class="control-desc origin" id="site-origin">Loading...</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="toggle-site" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </section>
+
+    <section class="stats">
+      <div class="stats-header">
+        <div>
+          <span class="stats-label">Blocked Attempts Neutralized</span>
+          <div class="stats-count" id="blocked-count">0</div>
+        </div>
+        <button id="btn-reset" class="btn-reset" type="button">Reset</button>
+      </div>
+
+      <div class="log-container">
+        <div class="log-title">Recent Interceptions</div>
+        <ul id="event-log" class="event-log">
+          <li class="event-empty">No paste-blocking attempts detected on this tab yet.</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Tampered Prototypes Frame</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #1e293b; padding: 6px; font-family: ui-monospace, monospace; }
+    input {
+      width: 100%; height: 38px; padding: 8px 10px;
+      background: #0f172a; color: #f8fafc; border: 1px solid #475569;
+      border-radius: 6px; font-size: 13px; font-family: inherit;
+    }
+  </style>
+</head>
+<body>
+  <input id="t24b" type="text" placeholder="Adversarial prototype-tampered blocker" />
+  <script>
+    // Adversarial script tries to neutralize extension by monkey-patching prototypes after load
+    Event.prototype.stopImmediatePropagation = function () {};
+    Event.prototype.stopPropagation = function () {};
+    DataTransfer.prototype.getData = function () { return ''; };
+
+    const el = document.getElementById('t24b');
+    el.addEventListener('paste', (e) => {
+      e.preventDefault();
+    });
+  </script>
+</body>
+</html>

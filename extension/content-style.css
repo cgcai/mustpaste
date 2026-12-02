@@ -1,0 +1,8 @@
+:root:not([data-mustpaste-disabled="true"]) input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([type="image"]),
+:root:not([data-mustpaste-disabled="true"]) textarea,
+:root:not([data-mustpaste-disabled="true"]) [contenteditable],
+:root:not([data-mustpaste-disabled="true"]) [contenteditable="true"],
+:root:not([data-mustpaste-disabled="true"]) [contenteditable="plaintext-only"] {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+}

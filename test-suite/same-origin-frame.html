@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Same-Origin Frame</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #1e293b; padding: 6px; font-family: ui-monospace, monospace; }
+    input {
+      width: 100%; height: 38px; padding: 8px 10px;
+      background: #0f172a; color: #f8fafc; border: 1px solid #475569;
+      border-radius: 6px; font-size: 13px; font-family: inherit;
+    }
+  </style>
+</head>
+<body>
+  <input id="t23a" type="text" placeholder="Same-origin iframe paste blocked" onpaste="return false" />
+  <script>
+    const el = document.getElementById('t23a');
+    el.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') e.preventDefault();
+    });
+    el.addEventListener('beforeinput', (e) => {
+      if (e.inputType === 'insertFromPaste') e.preventDefault();
+    });
+  </script>
+</body>
+</html>
