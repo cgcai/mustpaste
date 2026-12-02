@@ -13,37 +13,59 @@
         <img src="icons/icon32.png" alt="MustPaste icon" class="logo" width="28" height="28" />
         <div>
           <h1 class="title">MustPaste</h1>
-          <p class="subtitle">Form paste protection</p>
+          <p class="subtitle">Opt-in form paste protection</p>
         </div>
       </div>
-      <span id="status-pill" class="pill pill-active">Active</span>
+      <span id="status-pill" class="pill pill-inactive">Inactive</span>
     </header>
 
-    <section class="controls">
+    <section class="card site-card">
+      <div class="site-info">
+        <div class="site-label">Current Website</div>
+        <div class="origin" id="site-origin">Loading...</div>
+        <div class="site-match" id="site-match-status">No rule matches — script not injected</div>
+      </div>
+      <button id="btn-site-action" class="btn-site btn-site-enable" type="button">+ Enable for this site</button>
+    </section>
+
+    <section class="card rules-card">
+      <div class="section-head">
+        <span class="section-label">URL Match Rules</span>
+        <span id="rule-count" class="count-badge">0</span>
+      </div>
+
+      <form id="add-rule-form" class="add-rule-form" novalidate>
+        <input
+          id="rule-input"
+          class="rule-input"
+          type="text"
+          placeholder="example.com or https://*.bank.com/*"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button id="btn-add-rule" class="btn-add" type="submit">Add</button>
+      </form>
+      <div id="rule-error" class="rule-error" hidden></div>
+
+      <ul id="rules-list" class="rules-list">
+        <li class="rule-empty">No rules yet. MustPaste stays completely inactive until you add a site or pattern.</li>
+      </ul>
+    </section>
+
+    <section class="card global-card">
       <div class="control-row">
         <div class="control-text">
-          <div class="control-label">Global Protection</div>
-          <div class="control-desc">Unblock paste on all websites</div>
+          <div class="control-label">Global Master Switch</div>
+          <div class="control-desc">Pause or resume all active rules</div>
         </div>
         <label class="switch">
           <input type="checkbox" id="toggle-global" checked />
           <span class="slider"></span>
         </label>
       </div>
-
-      <div class="control-row" id="site-row">
-        <div class="control-text">
-          <div class="control-label">This Website</div>
-          <div class="control-desc origin" id="site-origin">Loading...</div>
-        </div>
-        <label class="switch">
-          <input type="checkbox" id="toggle-site" checked />
-          <span class="slider"></span>
-        </label>
-      </div>
     </section>
 
-    <section class="stats">
+    <section class="card stats-card">
       <div class="stats-header">
         <div>
           <span class="stats-label">Blocked Attempts Neutralized</span>
@@ -60,6 +82,7 @@
       </div>
     </section>
   </div>
+  <script src="rules.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

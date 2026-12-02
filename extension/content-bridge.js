@@ -1,7 +1,18 @@
 (() => {
   'use strict';
 
+  const SENTINEL = '__mustPasteBridgeInstalled';
+  if (window[SENTINEL]) return;
+  window[SENTINEL] = true;
+
   const isTopFrame = window === window.top;
+  const frameUrl = (() => {
+    try {
+      return window.location.href || '';
+    } catch (_) {
+      return '';
+    }
+  })();
   const frameOrigin = (() => {
     try {
       return window.location.origin || '';
@@ -43,22 +54,17 @@
 
   function syncFromStorageFallback() {
     try {
-      chrome.storage.local.get(
-        { globalEnabled: true, disabledOrigins: [] },
-        (items) => {
-          if (chrome.runtime.lastError) return;
-          const disabledList = Array.isArray(items.disabledOrigins) ? items.disabledOrigins : [];
-          const enabled = Boolean(items.globalEnabled) && !disabledList.includes(frameOrigin);
-          pushConfigToMain(enabled);
-        }
-      );
+      chrome.storage.local.get({ globalEnabled: true }, (items) => {
+        if (chrome.runtime.lastError) return;
+        pushConfigToMain(Boolean(items.globalEnabled));
+      });
     } catch (_) {}
   }
 
   function syncConfig() {
     try {
       chrome.runtime.sendMessage(
-        { type: 'GET_EFFECTIVE_STATE', frameOrigin },
+        { type: 'GET_EFFECTIVE_STATE', frameUrl, frameOrigin },
         (resp) => {
           if (chrome.runtime.lastError || !resp || typeof resp.enabled !== 'boolean') {
             syncFromStorageFallback();
@@ -75,9 +81,8 @@
   // Notify service worker on frame startup
   try {
     chrome.runtime.sendMessage(
-      { type: 'FRAME_READY', origin: frameOrigin, isTopFrame },
+      { type: 'FRAME_READY', frameUrl, frameOrigin, isTopFrame },
       () => {
-        // Read lastError to avoid unchecked runtime.lastError warnings
         void chrome.runtime.lastError;
         syncConfig();
       }
@@ -86,10 +91,10 @@
     syncFromStorageFallback();
   }
 
-  // Live toggle without page reload
+  // Live toggle without page reload when rules or global switch change
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && (changes.globalEnabled || changes.disabledOrigins)) {
+      if (area === 'local' && (changes.globalEnabled || changes.rules)) {
         syncConfig();
       }
     });
@@ -105,6 +110,7 @@
             type: 'PASTE_UNBLOCKED',
             technique: e.data.technique || 'paste',
             tag: e.data.tag || 'UNKNOWN',
+            frameUrl,
             frameOrigin,
           },
           () => {

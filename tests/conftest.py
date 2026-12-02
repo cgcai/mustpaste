@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import tempfile
+import time
 from typing import Iterator
 
 import pytest
@@ -26,7 +27,7 @@ EMAIL_TOKEN = "test.user+paste@example.com"
 
 @pytest.fixture(scope="session")
 def test_server() -> Iterator[DualOriginTestServer]:
-    with DualOriginTestServer(main_port=0, cross_port=0, verbose=False) as srv:
+    with DualOriginTestServer(main_port=0, cross_port=0, unmatched_port=0, verbose=False) as srv:
         yield srv
 
 
@@ -68,21 +69,97 @@ def extension_env(pw) -> Iterator[tuple[BrowserContext, str]]:
         try:
             workers = ctx.service_workers
             sw = workers[0] if workers else ctx.wait_for_event("serviceworker", timeout=15000)
+            # Wait for onInstalled default initialization to settle
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                ready = sw.evaluate(
+                    "async () => { const d = await chrome.storage.local.get(['rules']); return Array.isArray(d.rules); }"
+                )
+                if ready:
+                    break
+                time.sleep(0.05)
             extension_id = sw.url.split("/")[2]
             yield ctx, extension_id
         finally:
             ctx.close()
 
 
-def open_suite_page(context: BrowserContext, server: DualOriginTestServer) -> Page:
+def get_registered_scripts(ctx: BrowserContext) -> list[dict]:
+    sw = ctx.service_workers[0]
+    return sw.evaluate("async () => await chrome.scripting.getRegisteredContentScripts()")
+
+
+def set_extension_rules(
+    ctx: BrowserContext,
+    rules: list[dict],
+    global_enabled: bool = True,
+) -> list[dict]:
+    """Set rules in storage and wait until dynamic content script registration matches."""
+    sw = ctx.service_workers[0]
+    sw.evaluate(
+        """async ({ rules, globalEnabled }) => {
+            await chrome.storage.local.set({ globalEnabled, rules });
+        }""",
+        {"rules": rules, "globalEnabled": global_enabled},
+    )
+    expected_patterns = (
+        sorted({r["pattern"] for r in rules if r.get("enabled", True)}) if global_enabled else []
+    )
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        registered = get_registered_scripts(ctx)
+        if not expected_patterns:
+            if len(registered) == 0:
+                return registered
+        else:
+            ids = {s["id"] for s in registered}
+            if ids == {"mustpaste-main", "mustpaste-bridge"}:
+                if all(sorted(s.get("matches", [])) == expected_patterns for s in registered):
+                    return registered
+        time.sleep(0.05)
+    raise AssertionError(
+        f"Dynamic content scripts did not converge to {expected_patterns}; got {get_registered_scripts(ctx)}"
+    )
+
+
+def assert_not_injected(page: Page) -> None:
+    """Assert ZERO content scripts and ZERO CSS were injected into `page`."""
+    diag = page.evaluate(
+        """() => {
+            const t21 = document.getElementById('t21');
+            return {
+                sentinel: window[Symbol.for('mustpaste.installed.v1')],
+                addEventListenerNative: EventTarget.prototype.addEventListener.toString().includes('[native code]'),
+                preventDefaultNative: Event.prototype.preventDefault.toString().includes('[native code]'),
+                attachShadowNative: Element.prototype.attachShadow.toString().includes('[native code]'),
+                t21UserSelect: t21 ? getComputedStyle(t21).userSelect : null,
+            };
+        }"""
+    )
+    assert diag["sentinel"] is None, f"MustPaste sentinel unexpectedly present: {diag}"
+    assert diag["addEventListenerNative"] is True, f"addEventListener was patched: {diag}"
+    assert diag["preventDefaultNative"] is True, f"preventDefault was patched: {diag}"
+    assert diag["attachShadowNative"] is True, f"attachShadow was patched: {diag}"
+    assert diag["t21UserSelect"] == "none", f"Extension CSS unexpectedly injected: {diag}"
+
+
+def assert_injected(page: Page) -> None:
+    """Assert MustPaste MAIN world script IS installed on `page`."""
+    installed = page.evaluate("() => window[Symbol.for('mustpaste.installed.v1')] === true")
+    assert installed is True, "Expected MustPaste MAIN script to be injected!"
+
+
+def open_suite_page(
+    context: BrowserContext,
+    server: DualOriginTestServer,
+    url: str | None = None,
+) -> Page:
     page = context.new_page()
-    page.goto(server.index_url, wait_until="load")
-    # Wait for cross-origin iframe to finish loading
+    page.goto(url or server.index_url, wait_until="load")
     page.frame_locator("#frame-cross-origin").locator("#t23c").wait_for(state="visible", timeout=10000)
     page.frame_locator("#frame-same-origin").locator("#t23a").wait_for(state="visible", timeout=10000)
     page.frame_locator("#frame-srcdoc").locator("#t23b").wait_for(state="visible", timeout=10000)
     page.frame_locator("#frame-tampered").locator("#t24b").wait_for(state="visible", timeout=10000)
-    # Brief settle so content-bridge config sync completes
     page.wait_for_timeout(120)
     return page
 

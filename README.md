@@ -1,15 +1,16 @@
 # MustPaste
 
-**MustPaste** is a Manifest V3 Chrome extension that prevents websites from blocking paste (`Ctrl+V`, `Cmd+V`, `Ctrl+Shift+V`, `Shift+Insert`, right-click Paste, and Edit → Paste) in web forms, paired with a comprehensive interactive + automated Playwright/Chromium validation suite covering **29 paste-blocking traps** and **6 non-interference regression checks**.
+**MustPaste** is an **opt-in** Manifest V3 Chrome extension that prevents websites matching your rules from blocking paste (`Ctrl+V`, `Cmd+V`, `Ctrl+Shift+V`, `Shift+Insert`, right-click Paste, and Edit → Paste) in web forms, paired with a comprehensive interactive + automated Playwright/Chromium validation suite covering **29 paste-blocking traps**, **6 non-interference regression checks**, and **zero-injection opt-in guarantees**.
 
 ---
 
 ## Features
 
-- **Defeats 29 known paste-blocking techniques** across classic inline attributes, DOM Level 0/2 listeners, capture-phase window blockers, keyboard shortcut traps, modifier-key `readOnly`/`blur` traps, `beforeinput` cancellation, `InputEvent.inputType` checks, length-delta reversion, React-18-style async controlled state rejection, `contenteditable` + `user-select: none`, open & closed Shadow DOM, same-origin / `srcdoc` / cross-origin iframes, `contextmenu` blocking, and adversarial prototype tampering.
+- **Opt-In by Default (True Zero-Injection No-Op)**: Ships with **no static `content_scripts`** and **zero default rules**. Until a page's URL matches an enabled rule, MustPaste registers no content scripts and injects **zero JavaScript and zero CSS** into the page.
+- **Flexible URL Match Rules**: Add sites with one click from the popup (`+ Enable for this site`) or enter custom patterns — supports domains (`example.com` → `*://example.com/*`), subdomain wildcards (`*.bank.com` → `*://*.bank.com/*`), path prefixes (`https://site.com/forms/*`), or `<all_urls>`.
+- **Defeats 29 known paste-blocking techniques** on opted-in sites across classic inline attributes, DOM Level 0/2 listeners, capture-phase window blockers, keyboard shortcut traps, modifier-key `readOnly`/`blur` traps, `beforeinput` cancellation, `InputEvent.inputType` checks, length-delta reversion, React-18-style async controlled state rejection, `contenteditable` + `user-select: none`, open & closed Shadow DOM, same-origin / `srcdoc` / cross-origin iframes, `contextmenu` blocking, and adversarial prototype tampering.
 - **Zero interference with normal forms**: Preserves normal typing, other shortcuts (`Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+Z`, custom `Ctrl+S`), input formatters/masks (e.g., phone number masks), `input`/`change`/`submit` events, mid-string cursor & selection replacement, and global non-form `document.body` paste handlers.
-- **Live Global & Per-Site Controls**: Toggle protection globally or per-origin from the popup with instant effect (no page reload required) and persistent storage.
-- **Minimal Permissions & CSP-Safe**: Uses only `storage` and `activeTab`, with an extension-injected CSS stylesheet that never triggers page Content Security Policy violations.
+- **Global Master Switch & Live Controls**: Pause or resume all rules globally, toggle or delete individual rules, and view live neutralized-attempt counts per tab.
 
 ---
 
@@ -18,17 +19,18 @@
 1. Open `chrome://extensions/` in Google Chrome (or any Chromium-based browser).
 2. Enable **Developer mode** (top-right toggle).
 3. Click **Load unpacked** and select the `extension/` folder in this repository.
-4. Pin **MustPaste** to your toolbar to view live neutralized-block counts and toggle global or per-site protection.
+4. Pin **MustPaste** to your toolbar. By default it is **Inactive** on every site until you click **+ Enable for this site** or add a URL match rule.
 
 ---
 
 ## Architecture & Defense Methodology
 
-MustPaste uses a layered Manifest V3 design running in **all frames** (`all_frames: true`, `match_about_blank: true`, `match_origin_as_fallback: true`) at `document_start`:
+MustPaste uses Chrome MV3's **`chrome.scripting.registerContentScripts()`** API driven directly by your enabled rules (`extension/rules.js` + `extension/background.js`):
 
-1. **`MAIN` World Execution at `document_start` (`extension/content-main.js`)**:
-   Runs before any page script executes, ensuring MustPaste's `window` capture-phase listeners are registered first and cannot be preempted by site capture listeners.
-2. **Tamper-Resistant Native API Snapshotting**:
+1. **Zero-Injection Dynamic Registration (`background.js`, `rules.js`)**:
+   - When no rules are enabled (or the Global Master Switch is paused), all dynamic scripts are unregistered (`chrome.scripting.getRegisteredContentScripts()` is empty) — Chrome injects nothing into any page.
+   - When rules are enabled, Chrome registers `content-main.js` (`world: "MAIN"`) and `content-bridge.js` + `content-style.css` (`world: "ISOLATED"`) strictly for those `matches` patterns at `runAt: "document_start"` with `allFrames: true` and `matchOriginAsFallback: true`.
+2. **Tamper-Resistant Native API Snapshotting (`content-main.js`)**:
    Captures original native references (`EventTarget.prototype.addEventListener`, `Event.prototype.stopImmediatePropagation`, `Event.prototype.preventDefault`, `DataTransfer.prototype.getData`, native `HTMLInputElement`/`HTMLTextAreaElement` value/readOnly/disabled descriptors, `HTMLElement.prototype.focus`, `MessageChannel`, etc.) at `document_start` so adversarial scripts cannot neutralize the extension by monkey-patching prototypes.
 3. **Capture-Phase Event Interception & Defense-in-Depth Wrappers**:
    - Stops hostile `paste`, `beforeinput` (`insertFromPaste` / `insertFromPasteAsQuotation`), paste-shortcut `keydown`/`keypress`/`keyup` (`Ctrl+V`, `Cmd+V`, `Ctrl+Shift+V`, `Shift+Insert`, excluding `AltGr`), and editable-target `contextmenu` listeners before they execute.
@@ -37,12 +39,22 @@ MustPaste uses a layered Manifest V3 design running in **all frames** (`all_fram
 4. **Modifier-Key Sabotage Recovery**:
    Detects when a site responds to `Control`/`Meta`/`Shift` `keydown` by setting `readOnly = true`, `disabled = true`, or calling `blur()` on the focused field, and synchronously restores writability and focus before the paste shortcut fires.
 5. **Post-Paste Reversion Guard & Incremental `MessageChannel` Fallback**:
-   Reads clipboard text synchronously during the trusted `paste` event, then verifies after native paste whether an `input` length-delta blocker or async controlled framework state reverted or cleared the field (while carefully preserving legitimate formatters like phone masks). If reverted, replays insertion 1 character per `MessageChannel` macrotask using native value setters + synthetic `keydown`/`beforeinput`/`input`/`keyup` + final `change`, allowing both vanilla JS and React-18-style batched controlled state to accept every character.
-6. **Shadow DOM, Cross-Origin Iframes & CSP-Safe CSS**:
+   Reads clipboard text synchronously during the trusted `paste` event, then verifies after native paste whether an `input` length-delta blocker or async controlled framework state reverted or cleared the field (while preserving legitimate formatters like phone masks). If reverted, replays insertion 1 character per `MessageChannel` macrotask using native value setters + synthetic `keydown`/`beforeinput`/`input`/`keyup` + final `change`.
+6. **Shadow DOM, Iframes & CSP-Safe CSS**:
    - Privately maps `Element.prototype.attachShadow` roots in a closure `WeakMap` (preserving `host.shadowRoot === null` for closed Shadow DOMs) and detects declarative closed shadow hosts.
-   - Injects `extension/content-style.css` via `manifest.json` (bypassing strict page CSP) scoped to `:root:not([data-mustpaste-disabled="true"])` to override `user-select: none` on editable fields.
-7. **ISOLATED Bridge & MV3 Service Worker (`content-bridge.js`, `background.js`, `popup.*`)**:
-   - Persists global/per-site settings in `chrome.storage.local` and per-tab telemetry in `chrome.storage.session` (surviving MV3 service worker suspension).
+   - Injects `extension/content-style.css` via `chrome.scripting` (bypassing strict page CSP) only on rule-matched pages.
+
+---
+
+## Supported Rule Syntax
+
+| Input | Normalized Chrome Match Pattern | Matches |
+|---|---|---|
+| `example.com` | `*://example.com/*` | HTTP & HTTPS on `example.com` (all paths/ports) |
+| `*.bank.com` | `*://*.bank.com/*` | `bank.com` and all subdomains |
+| `https://site.com/forms/*` | `https://site.com/forms/*` | HTTPS on `site.com` under `/forms/` |
+| `http://127.0.0.1:8765` | `http://127.0.0.1/*` | Port stripped automatically (Chrome match patterns match all ports) |
+| `<all_urls>` | `<all_urls>` | All supported URLs (explicit opt-in) |
 
 ---
 
@@ -93,9 +105,12 @@ uv run playwright install chromium
 uv run pytest -v
 ```
 
-The automated suite launches real Chromium (`channel="chromium"`) in two persistent contexts:
-- **Baseline (no extension)** (`tests/test_baseline_blocks.py`): Proves every single trap genuinely blocks real `Control+v` / `Shift+Insert` paste.
-- **Protected (MustPaste loaded)** (`tests/test_mustpaste_unblocks.py`, `tests/test_no_regressions.py`, `tests/test_popup_and_settings.py`): Proves every trap is defeated, normal forms are unaffected, and popup stats & live toggles work end-to-end.
+The automated suite launches real Chromium (`channel="chromium"`) and runs **70 tests** across 5 modules:
+- **`tests/test_baseline_blocks.py`** (30 tests): Proves every trap genuinely blocks real `Control+v` / `Shift+Insert` paste without MustPaste.
+- **`tests/test_opt_in_zero_injection.py`** (4 tests): Proves zero scripts are registered on default install, non-matching hosts (`127.0.0.2`) receive zero script/CSS injection (all native prototypes untouched `[native code]`), removing rules restores zero injection on reload, and rule normalization/validation works accurately.
+- **`tests/test_mustpaste_unblocks.py`** (29 tests): Proves every trap is defeated when opted in via a matching rule.
+- **`tests/test_no_regressions.py`** (6 tests): Proves normal forms, shortcuts, masks, and non-form global paste remain untouched.
+- **`tests/test_popup_and_settings.py`** (1 E2E flow): Proves the full opt-in popup UI workflow (Inactive → Enable for this site → live injection → reload telemetry → custom rule validation/add/delete → Global pause/resume → Disable for this site → zero injection restored).
 
 ### 2. Interactive Browser Testbed
 To manually test MustPaste in your own Chrome browser:
@@ -104,14 +119,4 @@ To manually test MustPaste in your own Chrome browser:
 python test-suite/server.py
 ```
 
-Then open `http://127.0.0.1:8765/?crossPort=8766` in Chrome.
-
----
-
-## Decision Ledger
-
-- **Pure Vanilla JS MV3 Extension (no bundler)**: Zero build step so `extension/` loads directly as an unpacked Chrome extension with minimal complexity and auditable source.
-- **Playwright Bundled Chromium (`channel="chromium"`) via Python `uv`**: Branded Chrome 137+ removed `--load-extension`; Playwright's bundled Chromium supports MV3 unpacked extensions even in headless mode without requiring Node.js.
-- **Minimal Permissions (`storage`, `activeTab`)**: Avoids requesting broad `tabs` permission by tracking top-frame origins in `chrome.storage.session` from `content-bridge.js`.
-- **Non-Destructive Toggle Support**: All hooks dynamically check `state.enabled` rather than destructively stripping DOM attributes, enabling instant live enable/disable without reloading open tabs.
-- **`MessageChannel` Per-Character Fallback**: Triggered only when native paste is actively reverted or cleared (preserving formatters/masks), yielding one macrotask per character so async-batched frameworks (React 18+, Vue 3) flush internal state cleanly.
+Then open `http://127.0.0.1:8765/?crossPort=8766` in Chrome (and click MustPaste → **+ Enable for this site** to opt in).

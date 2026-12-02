@@ -4,13 +4,35 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import TEST_TOKEN, copy_to_clipboard, open_suite_page, paste_into
+from conftest import (
+    TEST_TOKEN,
+    assert_injected,
+    copy_to_clipboard,
+    open_suite_page,
+    paste_into,
+    set_extension_rules,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def enable_test_origin_rule(extension_env):
+    ctx, _ = extension_env
+    set_extension_rules(
+        ctx,
+        [{"id": "r-regressions", "pattern": "http://127.0.0.1/*", "enabled": True}],
+        global_enabled=True,
+    )
+    try:
+        yield
+    finally:
+        set_extension_rules(ctx, [], global_enabled=True)
 
 
 @pytest.fixture()
 def ext_page(extension_env, test_server):
     ctx, _ = extension_env
     page = open_suite_page(ctx, test_server)
+    assert_injected(page)
     try:
         yield page
     finally:
@@ -31,14 +53,12 @@ def test_r02_other_shortcuts_preserved(ext_page):
     el = ext_page.locator("#r02-shortcuts")
     el.click()
     ext_page.keyboard.type("AlphaBeta")
-    # Ctrl+A then Ctrl+C then Backspace then Ctrl+Z (Undo)
     ext_page.keyboard.press("Control+a")
     ext_page.keyboard.press("Control+c")
     ext_page.keyboard.press("Backspace")
     assert el.input_value() == ""
     ext_page.keyboard.press("Control+z")
     assert el.input_value() == "AlphaBeta"
-    # Custom site Ctrl+S handler must still fire
     ext_page.keyboard.press("Control+s")
     assert ext_page.evaluate("window.__ctrlSCount") == 1
 
@@ -62,7 +82,6 @@ def test_r04_form_events_and_submit(ext_page):
 
 def test_r05_cursor_and_selection_paste(ext_page):
     el = ext_page.locator("#r05-prefilled")
-    # 1. Replace selected "World" (indices 6..11) with "Chrome"
     copy_to_clipboard(ext_page, "Chrome")
     ext_page.evaluate(
         """() => {
@@ -75,7 +94,6 @@ def test_r05_cursor_and_selection_paste(ext_page):
     ext_page.wait_for_timeout(150)
     assert el.input_value() == "Hello Chrome"
 
-    # 2. Insert "Fast " at cursor index 6 ("Hello |Chrome")
     copy_to_clipboard(ext_page, "Fast ")
     ext_page.evaluate(
         """() => {
@@ -91,7 +109,6 @@ def test_r05_cursor_and_selection_paste(ext_page):
 
 def test_r06_global_non_form_paste_untouched(ext_page):
     copy_to_clipboard(ext_page, "GlobalSnippet99")
-    # Blur any focused input so document.activeElement === document.body
     ext_page.evaluate("if (document.activeElement) document.activeElement.blur();")
     ext_page.keyboard.press("Control+v")
     ext_page.wait_for_timeout(150)

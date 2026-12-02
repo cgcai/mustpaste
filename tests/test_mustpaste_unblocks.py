@@ -1,4 +1,4 @@
-"""Validation tests proving MustPaste defeats EVERY paste-blocking technique."""
+"""Validation tests proving MustPaste defeats EVERY paste-blocking technique when opted in."""
 
 from __future__ import annotations
 
@@ -8,16 +8,33 @@ from conftest import (
     EMAIL_TOKEN,
     MULTILINE_TOKEN,
     TEST_TOKEN,
+    assert_injected,
     copy_to_clipboard,
     open_suite_page,
     paste_into,
+    set_extension_rules,
 )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def enable_test_origin_rule(extension_env):
+    ctx, _ = extension_env
+    set_extension_rules(
+        ctx,
+        [{"id": "r-unblock-suite", "pattern": "http://127.0.0.1/*", "enabled": True}],
+        global_enabled=True,
+    )
+    try:
+        yield
+    finally:
+        set_extension_rules(ctx, [], global_enabled=True)
 
 
 @pytest.fixture()
 def ext_page(extension_env, test_server):
     ctx, _ = extension_env
     page = open_suite_page(ctx, test_server)
+    assert_injected(page)
     try:
         yield page
     finally:
@@ -90,7 +107,6 @@ def test_t22a_open_shadow_dom_unblocked(ext_page):
 
 
 def test_t22b_closed_shadow_dom_unblocked(ext_page):
-    # Encapsulation must remain intact for page scripts
     assert ext_page.evaluate("document.getElementById('t22b-host').shadowRoot === null")
     copy_to_clipboard(ext_page, TEST_TOKEN)
     ext_page.evaluate("document.getElementById('t22b-host').focusInner()")
