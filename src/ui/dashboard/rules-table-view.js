@@ -5,10 +5,19 @@ import { el } from '../shared/dom.js';
 export function createRulesTableView(tbodyEl, handlers) {
   let editingId = null;
   let editErrorMsg = '';
+  let draftPattern = null;
+  let draftNote = null;
   let pendingFocusToggleId = null;
 
   function isEditing() {
     return editingId !== null;
+  }
+
+  function clearEditState() {
+    editingId = null;
+    editErrorMsg = '';
+    draftPattern = null;
+    draftNote = null;
   }
 
   function render({ visibleRules, totalRuleCount, tester }) {
@@ -66,24 +75,20 @@ export function createRulesTableView(tbodyEl, handlers) {
 
       const commitEdit = async () => {
         if (!editPatternInput || !editNoteInput) return;
-        const res = await handlers.onSaveEdit(
-          rule.id,
-          editPatternInput.value,
-          editNoteInput.value
-        );
+        draftPattern = editPatternInput.value;
+        draftNote = editNoteInput.value;
+        const res = await handlers.onSaveEdit(rule.id, draftPattern, draftNote);
         if (!res || !res.ok) {
           editErrorMsg = (res && res.error) || 'Failed to update rule.';
           handlers.onRequestRender();
           return;
         }
-        editingId = null;
-        editErrorMsg = '';
+        clearEditState();
         await handlers.onAfterSave();
       };
 
       const cancelEdit = () => {
-        editingId = null;
-        editErrorMsg = '';
+        clearEditState();
         handlers.onRequestRender();
       };
 
@@ -101,17 +106,23 @@ export function createRulesTableView(tbodyEl, handlers) {
         editPatternInput = el('input', {
           type: 'text',
           className: 'input input-mono dash-edit-pattern',
-          value: rule.pattern,
+          value: draftPattern !== null ? draftPattern : rule.pattern,
           spellcheck: false,
           'aria-label': 'Edit rule pattern',
+          onInput: (ev) => {
+            draftPattern = ev.target.value;
+          },
           onKeydown: onEditKeydown,
         });
         editNoteInput = el('input', {
           type: 'text',
           className: 'input dash-edit-note',
-          value: rule.note || '',
+          value: draftNote !== null ? draftNote : rule.note || '',
           placeholder: 'Optional note',
           'aria-label': 'Edit rule note',
+          onInput: (ev) => {
+            draftNote = ev.target.value;
+          },
           onKeydown: onEditKeydown,
         });
         editInputToFocus = editPatternInput;
@@ -175,6 +186,8 @@ export function createRulesTableView(tbodyEl, handlers) {
               onClick: () => {
                 editingId = rule.id;
                 editErrorMsg = '';
+                draftPattern = rule.pattern;
+                draftNote = rule.note || '';
                 handlers.onRequestRender();
               },
             }),

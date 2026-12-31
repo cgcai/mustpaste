@@ -21,10 +21,14 @@ export function createTabStatsStore() {
     await chrome.storage.session.set({ [STORAGE_KEYS.TAB_STATES]: tabStates });
   }
 
+  async function getAllStatesSnapshot() {
+    await opChain;
+    return getAllTabStates();
+  }
+
   async function getTabState(tabId) {
     if (typeof tabId !== 'number' || tabId < 0) return null;
-    await opChain;
-    const all = await getAllTabStates();
+    const all = await getAllStatesSnapshot();
     return all[String(tabId)] || null;
   }
 
@@ -95,6 +99,7 @@ export function createTabStatsStore() {
   }
 
   return {
+    getAllTabStates: getAllStatesSnapshot,
     getTabState,
     resetTabState,
     recordTabEvent,

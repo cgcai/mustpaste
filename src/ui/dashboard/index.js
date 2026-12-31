@@ -148,15 +148,36 @@ function renderAll() {
   renderTable();
 }
 
-async function refresh() {
+let refreshInFlight = null;
+let refreshQueued = false;
+
+async function doRefresh() {
   const resp = await sendRuntimeMessage({ type: MSG.GET_DASHBOARD_STATE });
-  if (resp) {
-    state = {
-      globalEnabled: Boolean(resp.globalEnabled),
-      rules: Array.isArray(resp.rules) ? resp.rules : [],
-    };
-    renderAll();
+  if (!resp || resp.ok === false) {
+    showIoStatus((resp && resp.error) || 'Failed to load rules from extension storage.', true);
+    return;
   }
+  state = {
+    globalEnabled: Boolean(resp.globalEnabled),
+    rules: Array.isArray(resp.rules) ? resp.rules : [],
+  };
+  renderAll();
+}
+
+function refresh() {
+  if (refreshInFlight) {
+    refreshQueued = true;
+    return refreshInFlight;
+  }
+  refreshInFlight = (async () => {
+    do {
+      refreshQueued = false;
+      await doRefresh();
+    } while (refreshQueued);
+  })().finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
 }
 
 ruleInput.addEventListener('input', () => {

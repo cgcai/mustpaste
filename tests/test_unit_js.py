@@ -36,6 +36,8 @@ import * as sanitize from './src/shared/sanitize.js';
 import * as format from './src/shared/format.js';
 import * as ruleQuery from './src/ui/dashboard/rule-query.js';
 import * as textUtils from './src/content/main/text-utils.js';
+import * as syncMirror from './src/background/storage/sync-mirror.js';
+import * as dom from './src/ui/shared/dom.js';
 
 window.__unit = {
   patterns,
@@ -45,6 +47,8 @@ window.__unit = {
   format,
   ruleQuery,
   textUtils,
+  syncMirror,
+  dom,
 };
 """
     with tempfile.TemporaryDirectory(prefix="mustpaste-unit-") as tmp:
@@ -86,11 +90,21 @@ def test_unit_patterns_normalization_validation_and_matching(js_unit_page):
     res = js_unit_page.evaluate(
         """() => {
             const { normalizeRulePattern, defaultRuleForUrl, urlMatchesPattern, globMatch } = window.__unit.patterns;
+            const { findMatchingRules } = window.__unit.ruleModel;
             const pat = '*' + 'a'.repeat(400) + 'b';
             const txt = 'a'.repeat(20000);
             const t0 = performance.now();
             const worstMatch = globMatch(pat, txt);
             const worstMs = performance.now() - t0;
+
+            const manyRules = Array.from({ length: 2000 }, (_, i) => ({
+                id: 'r' + i,
+                pattern: `https://site${i}.example/*`,
+                enabled: true,
+            }));
+            const t1 = performance.now();
+            const manyFound = findMatchingRules('https://site1999.example/forms/login?x=1', manyRules);
+            const manyMs = performance.now() - t1;
             return {
                 domain: normalizeRulePattern('example.com'),
                 wildcard: normalizeRulePattern('*.bank.com'),
@@ -105,8 +119,11 @@ def test_unit_patterns_normalization_validation_and_matching(js_unit_page):
                 ctrlBad: normalizeRulePattern('https://example.com/a\\x00b'),
                 hashBad: normalizeRulePattern('https://example.com/a#frag'),
                 tooLong: normalizeRulePattern('https://example.com/' + 'a'.repeat(520)),
+                longLabelBad: normalizeRulePattern('https://' + 'a'.repeat(64) + '.com/*'),
+                pseudoIpBad: normalizeRulePattern('https://1.2.3.4.5/*'),
                 defHttp: defaultRuleForUrl('https://Portal.Bank.com:8443/login?x=1'),
                 defChrome: defaultRuleForUrl('chrome://extensions'),
+                defIpv6: defaultRuleForUrl('http://[::1]:8765/'),
                 matchSub: urlMatchesPattern('https://login.bank.com/auth', '*://*.bank.com/*'),
                 matchApex: urlMatchesPattern('https://bank.com/auth', '*://*.bank.com/*'),
                 noMatchOther: urlMatchesPattern('https://evilbank.com/auth', '*://*.bank.com/*'),
@@ -116,6 +133,8 @@ def test_unit_patterns_normalization_validation_and_matching(js_unit_page):
                 globMultiNo: globMatch('/a/*/c/*/e', '/a/123/c/456/f'),
                 worstMatch,
                 worstMs,
+                manyCount: manyFound.length,
+                manyMs,
             };
         }"""
     )
@@ -125,10 +144,21 @@ def test_unit_patterns_normalization_validation_and_matching(js_unit_page):
     assert res["httpsPort"] == {"ok": True, "pattern": "https://sub.example.com/*"}
     assert res["fileRule"] == {"ok": True, "pattern": "file:///*"}
     assert res["allUrls"] == {"ok": True, "pattern": "<all_urls>"}
-    for bad in ("empty", "ftpBad", "spacesBad", "midStarBad", "ctrlBad", "hashBad", "tooLong"):
+    for bad in (
+        "empty",
+        "ftpBad",
+        "spacesBad",
+        "midStarBad",
+        "ctrlBad",
+        "hashBad",
+        "tooLong",
+        "longLabelBad",
+        "pseudoIpBad",
+    ):
         assert res[bad]["ok"] is False, f"Expected {bad} to fail: {res[bad]}"
     assert res["defHttp"] == "https://portal.bank.com/*"
     assert res["defChrome"] is None
+    assert res["defIpv6"] is None
     assert res["matchSub"] is True
     assert res["matchApex"] is True
     assert res["noMatchOther"] is False
@@ -138,6 +168,8 @@ def test_unit_patterns_normalization_validation_and_matching(js_unit_page):
     assert res["globMultiNo"] is False
     assert res["worstMatch"] is False
     assert res["worstMs"] < 50
+    assert res["manyCount"] == 1
+    assert res["manyMs"] < 100
 
 
 def test_unit_rule_model_sanitization_budgets_and_diffing(js_unit_page):
@@ -159,6 +191,14 @@ def test_unit_rule_model_sanitization_budgets_and_diffing(js_unit_page):
             const r1 = normalizeRuleRecord({ id: 'r1', pattern: '*://a.com/*', enabled: true, neutralizedCount: 1 });
             const r1Hit = { ...r1, neutralizedCount: 99, matchCount: 50 };
             const r1Disabled = { ...r1, enabled: false };
+            const badNums = normalizeRuleRecord({
+                pattern: '*://a.com/*',
+                neutralizedCount: Infinity,
+                matchCount: -7.5,
+                lastMatchedAt: 'not-a-timestamp',
+                lastNeutralizedAt: Infinity,
+                createdAt: -10,
+            });
 
             return {
                 strippedHasProto: Object.prototype.hasOwnProperty.call(stripped, '__proto__'),
@@ -172,6 +212,11 @@ def test_unit_rule_model_sanitization_budgets_and_diffing(js_unit_page):
                 statusUsed: getRuleUsageStatus({ neutralizedCount: 1, matchCount: 0 }),
                 statusMatched: getRuleUsageStatus({ neutralizedCount: 0, matchCount: 2 }),
                 statusUnused: getRuleUsageStatus({ neutralizedCount: 0, matchCount: 0 }),
+                badNeutralized: badNums.neutralizedCount,
+                badMatch: badNums.matchCount,
+                badLastMatched: badNums.lastMatchedAt,
+                badLastNeutralized: badNums.lastNeutralizedAt,
+                badCreatedPositive: badNums.createdAt > 0 && Number.isFinite(badNums.createdAt),
             };
         }"""
     )
@@ -186,6 +231,11 @@ def test_unit_rule_model_sanitization_budgets_and_diffing(js_unit_page):
     assert res["statusUsed"] == "used"
     assert res["statusMatched"] == "matched"
     assert res["statusUnused"] == "unused"
+    assert res["badNeutralized"] == 0
+    assert res["badMatch"] == 0
+    assert res["badLastMatched"] is None
+    assert res["badLastNeutralized"] is None
+    assert res["badCreatedPositive"] is True
 
 
 def test_unit_url_utils_sanitize_format_and_query(js_unit_page):
@@ -246,8 +296,15 @@ def test_unit_text_utils_char_code_helpers(js_unit_page):
                 taNorm: normalizePastedText(false, 'a\\r\\nb\\rc\\nd'),
                 numOk1: isNumericString(' -123.45e+6 '),
                 numOk2: isNumericString('42'),
+                numOk3: isNumericString('.5'),
                 numBad1: isNumericString('12e'),
                 numBad2: isNumericString('12abc'),
+                numBadEmpty: isNumericString(''),
+                numBadDash: isNumericString('-'),
+                numBadDot: isNumericString('.'),
+                numBadDashDot: isNumericString('-.'),
+                numBadExpOnly: isNumericString('e5'),
+                fastPathSame: normalizePastedText(true, 'plain-no-newlines') === 'plain-no-newlines',
                 slicedChars: sliced.chars,
                 slicedRest: sliced.rest,
             };
@@ -257,7 +314,60 @@ def test_unit_text_utils_char_code_helpers(js_unit_page):
     assert res["taNorm"] == "a\nb\nc\nd"
     assert res["numOk1"] is True
     assert res["numOk2"] is True
+    assert res["numOk3"] is True
     assert res["numBad1"] is False
     assert res["numBad2"] is False
+    assert res["numBadEmpty"] is False
+    assert res["numBadDash"] is False
+    assert res["numBadDot"] is False
+    assert res["numBadDashDot"] is False
+    assert res["numBadExpOnly"] is False
+    assert res["fastPathSame"] is True
     assert res["slicedChars"] == ["A", "😀", "B"]
     assert res["slicedRest"] == "🚀C"
+
+
+def test_unit_sync_mirror_utf8_chunking_and_dom_booleans(js_unit_page):
+    res = js_unit_page.evaluate(
+        """() => {
+            const { chunkRulesForSync, utf8ByteLength } = window.__unit.syncMirror;
+            const { el } = window.__unit.dom;
+            // Heavy CJK + emoji notes (3-4 UTF-8 bytes per char)
+            const rules = Array.from({ length: 40 }, (_, i) => ({
+                id: 'rule_' + i,
+                pattern: `https://bank-${i}.example/*`,
+                enabled: true,
+                note: '銀行ログイン🔐'.repeat(28),
+                createdAt: 1700000000000,
+                updatedAt: 1700000000000,
+            }));
+            const chunks = chunkRulesForSync(rules);
+            const maxChunkBytes = Math.max(
+                ...chunks.map((c, idx) => utf8ByteLength(`sync_rules_${idx}` + JSON.stringify(c)))
+            );
+            const totalRules = chunks.reduce((acc, c) => acc + c.length, 0);
+
+            const inp = el('input', {
+                type: 'text',
+                spellcheck: false,
+                checked: false,
+                disabled: false,
+                innerHTML: '<img src=x onerror=alert(1)>',
+                href: 'javascript:alert(1)',
+            });
+            return {
+                chunkCount: chunks.length,
+                maxChunkBytes,
+                totalRules,
+                spellcheck: inp.spellcheck,
+                innerHTML: inp.innerHTML,
+                hrefAttr: inp.getAttribute('href'),
+            };
+        }"""
+    )
+    assert res["totalRules"] == 40
+    assert res["chunkCount"] >= 2
+    assert res["maxChunkBytes"] <= 8192
+    assert res["spellcheck"] is False
+    assert res["innerHTML"] == ""
+    assert res["hrefAttr"] is None

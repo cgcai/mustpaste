@@ -14,6 +14,17 @@ const DEFAULT_PRIMITIVES = {
 
 export function normalizePastedText(stripNewlines, rawText, p = DEFAULT_PRIMITIVES) {
   const s = typeof rawText === 'string' ? rawText : '';
+  // Fast path: zero allocations when no CR (or LF when stripping) is present
+  let needsRewrite = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = p.strCharCodeAt(s, i);
+    if (c === 13 || (stripNewlines && c === 10)) {
+      needsRewrite = true;
+      break;
+    }
+  }
+  if (!needsRewrite) return s;
+
   const out = [];
   for (let i = 0; i < s.length; i++) {
     const c = p.strCharCodeAt(s, i);
@@ -32,26 +43,38 @@ export function normalizePastedText(stripNewlines, rawText, p = DEFAULT_PRIMITIV
 }
 
 /**
- * Pure char-code numeric check equivalent to /^-?\d*\.?\d*([eE][+-]?\d+)?$/.
+ * Pure char-code numeric check equivalent to HTML5 floating-point number syntax
+ * (requires at least one significand digit; rejects "", "-", ".", "-.", "e5").
  */
 export function isNumericString(raw, p = DEFAULT_PRIMITIVES) {
   const s = p.strTrim(typeof raw === 'string' ? raw : '');
-  let i = 0;
   const len = s.length;
+  if (len === 0) return false;
+  let i = 0;
+  let hasDigits = false;
   if (i < len && p.strCharCodeAt(s, i) === 45) i += 1; // '-'
   while (i < len) {
     const c = p.strCharCodeAt(s, i);
-    if (c >= 48 && c <= 57) i += 1;
-    else break;
+    if (c >= 48 && c <= 57) {
+      hasDigits = true;
+      i += 1;
+    } else {
+      break;
+    }
   }
   if (i < len && p.strCharCodeAt(s, i) === 46) {
     i += 1;
     while (i < len) {
       const c = p.strCharCodeAt(s, i);
-      if (c >= 48 && c <= 57) i += 1;
-      else break;
+      if (c >= 48 && c <= 57) {
+        hasDigits = true;
+        i += 1;
+      } else {
+        break;
+      }
     }
   }
+  if (!hasDigits) return false;
   if (i < len) {
     const c = p.strCharCodeAt(s, i);
     if (c === 101 || c === 69) {

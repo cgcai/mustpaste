@@ -1,6 +1,5 @@
 import {
   ALLOWED_TECHNIQUES,
-  HANDSHAKE_ATTR,
   HANDSHAKE_EVENT,
   HANDSHAKE_READY_EVENT,
   LIMITS,
@@ -14,12 +13,24 @@ const SENTINEL = '__mustPasteBridgeInstalled';
 
 const getDocElement = Object.getOwnPropertyDescriptor(Document.prototype, 'documentElement')?.get;
 const getDocReadyState = Object.getOwnPropertyDescriptor(Document.prototype, 'readyState')?.get;
+const getDocActiveElement = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')?.get;
+const getElTagName = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName')?.get;
 
 function getRootElement() {
   try {
     return getDocElement ? getDocElement.call(document) : document.documentElement;
   } catch (_) {
     return null;
+  }
+}
+
+function getActiveTagName() {
+  try {
+    const active = getDocActiveElement ? getDocActiveElement.call(document) : document.activeElement;
+    if (!active) return '';
+    return getElTagName ? getElTagName.call(active) : active.tagName || '';
+  } catch (_) {
+    return '';
   }
 }
 
@@ -59,6 +70,7 @@ if (!window[SENTINEL]) {
   const isTopFrame = window === window.top;
   const nonce = generateNonceHex();
   let handshakeDone = false;
+  let hasAuthoritativeConfig = false;
   let lastEnabled = true;
 
   // Sliding-window rate limiter against telemetry flooding
@@ -75,21 +87,26 @@ if (!window[SENTINEL]) {
     return true;
   }
 
+  function dispatchConfigEvent(enabled) {
+    try {
+      window.dispatchEvent(new Event(`mp_${nonce}_${enabled ? 'on' : 'off'}`));
+    } catch (_) {}
+  }
+
   function completeHandshake() {
     if (handshakeDone) return true;
-    const root = getRootElement();
-    if (!root) return false;
     try {
-      root.setAttribute(HANDSHAKE_ATTR, nonce);
-      window.dispatchEvent(new Event(HANDSHAKE_EVENT));
-      // MAIN synchronously consumes and removes HANDSHAKE_ATTR if already listening
-      if (!root.hasAttribute(HANDSHAKE_ATTR)) {
+      const ev = new InputEvent(HANDSHAKE_EVENT, { data: nonce, cancelable: true });
+      const notCancelled = window.dispatchEvent(ev);
+      // MAIN synchronously calls preventDefault() to acknowledge nonce receipt without touching DOM
+      if (!notCancelled || ev.defaultPrevented) {
         handshakeDone = true;
         window.removeEventListener(HANDSHAKE_READY_EVENT, onMainReady, true);
+        if (hasAuthoritativeConfig) {
+          dispatchConfigEvent(lastEnabled);
+        }
       }
-    } finally {
-      root.removeAttribute(HANDSHAKE_ATTR);
-    }
+    } catch (_) {}
     return handshakeDone;
   }
 
@@ -107,7 +124,7 @@ if (!window[SENTINEL]) {
       `mp_${nonce}_t_${tech}`,
       () => {
         if (!allowTelemetry()) return;
-        const activeTag = sanitizeTag(document.activeElement && document.activeElement.tagName);
+        const activeTag = sanitizeTag(getActiveTagName());
         try {
           chrome.runtime.sendMessage(
             {
@@ -146,12 +163,11 @@ if (!window[SENTINEL]) {
   }
 
   function pushConfigToMain(enabled) {
+    hasAuthoritativeConfig = true;
     lastEnabled = Boolean(enabled);
     applyDisabledAttr(lastEnabled);
     if (!handshakeDone) return;
-    try {
-      window.dispatchEvent(new Event(`mp_${nonce}_${lastEnabled ? 'on' : 'off'}`));
-    } catch (_) {}
+    dispatchConfigEvent(lastEnabled);
   }
 
   document.addEventListener(

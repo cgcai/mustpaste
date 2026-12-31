@@ -44,6 +44,8 @@ export function capturePrimitives() {
   const strIncludes = uncurry(String.prototype.includes);
   const strCharCodeAt = uncurry(String.prototype.charCodeAt);
   const arrPush = uncurry(Array.prototype.push);
+  const arrShift = uncurry(Array.prototype.shift);
+  const arrPop = uncurry(Array.prototype.pop);
   const arrJoin = uncurry(Array.prototype.join);
   const mathMax = Math.max;
   const mathMin = Math.min;
@@ -93,6 +95,8 @@ export function capturePrimitives() {
     strIncludes,
     strCharCodeAt,
     arrPush,
+    arrShift,
+    arrPop,
     arrJoin,
     mathMax,
     mathMin,

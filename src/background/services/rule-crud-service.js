@@ -112,8 +112,8 @@ export function createRuleCrudService({
         ...target,
         pattern: normalized.pattern,
         note:
-          msg.note !== undefined
-            ? String(msg.note).trim().slice(0, LIMITS.MAX_NOTE_LENGTH)
+          typeof msg.note === 'string'
+            ? msg.note.trim().slice(0, LIMITS.MAX_NOTE_LENGTH)
             : target.note,
         enabled: msg.enabled !== undefined ? Boolean(msg.enabled) : target.enabled,
         updatedAt: Date.now(),
@@ -140,27 +140,48 @@ export function createRuleCrudService({
 
   async function toggleRule(msg) {
     const nextEnabled = Boolean(msg.enabled);
-    await rulesStore.mutateRules((rules) => ({
-      changed: true,
-      rules: rules.map((r) =>
-        r.id === msg.id ? { ...r, enabled: nextEnabled, updatedAt: Date.now() } : r
-      ),
-    }));
+    const outcome = await rulesStore.mutateRules((rules) => {
+      const target = rules.find((r) => r.id === msg.id);
+      if (!target) {
+        return { changed: false, rules, ok: false, error: 'Rule not found.' };
+      }
+      if (Boolean(target.enabled) === nextEnabled) {
+        return { changed: false, rules, ok: true };
+      }
+      return {
+        changed: true,
+        ok: true,
+        rules: rules.map((r) =>
+          r.id === msg.id ? { ...r, enabled: nextEnabled, updatedAt: Date.now() } : r
+        ),
+      };
+    });
 
-    await scriptRegistrar.syncRegisteredContentScripts();
-    if (nextEnabled && typeof msg.tabId === 'number' && msg.tabId >= 0) {
-      await scriptRegistrar.injectIntoMatchingTab(msg.tabId);
+    if (!outcome.ok) {
+      return { ok: false, error: outcome.error };
     }
-    await badgeController.refreshAllBadges();
+
+    if (outcome.changed) {
+      await scriptRegistrar.syncRegisteredContentScripts();
+      if (nextEnabled && typeof msg.tabId === 'number' && msg.tabId >= 0) {
+        await scriptRegistrar.injectIntoMatchingTab(msg.tabId);
+      }
+      await badgeController.refreshAllBadges();
+    }
     return { ok: true };
   }
 
   async function removeRule(msg) {
-    await rulesStore.mutateRules((rules) => ({
-      changed: true,
-      rules: rules.filter((r) => r.id !== msg.id),
-    }));
-    await syncAndRefresh();
+    const outcome = await rulesStore.mutateRules((rules) => {
+      const next = rules.filter((r) => r.id !== msg.id);
+      return {
+        changed: next.length !== rules.length,
+        rules: next,
+      };
+    });
+    if (outcome.changed) {
+      await syncAndRefresh();
+    }
     return { ok: true };
   }
 
@@ -216,9 +237,16 @@ export function createRuleCrudService({
   }
 
   async function disableForTab(msg) {
-    const targetUrl = String(msg.url || '');
-    await rulesStore.mutateRules((rules) => {
+    const liveTabUrl =
+      typeof msg.tabId === 'number' && msg.tabId >= 0
+        ? await tabStatsStore.getTabUrl(msg.tabId)
+        : '';
+    const targetUrl = liveTabUrl || String(msg.url || '');
+    const outcome = await rulesStore.mutateRules((rules) => {
       const matchingIds = new Set(findMatchingRules(targetUrl, rules).map((r) => r.id));
+      if (matchingIds.size === 0) {
+        return { changed: false, rules };
+      }
       const next = msg.remove
         ? rules.filter((r) => !matchingIds.has(r.id))
         : rules.map((r) =>
@@ -226,7 +254,9 @@ export function createRuleCrudService({
           );
       return { changed: true, rules: next };
     });
-    await syncAndRefresh();
+    if (outcome.changed) {
+      await syncAndRefresh();
+    }
     return { ok: true };
   }
 

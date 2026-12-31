@@ -118,6 +118,8 @@ export function createKeyboardGuard({
 
       const key = natives.getKey(e);
       if (isModifierKey(key)) {
+        // Avoid snapshot & microtask churn on OS key-repeat while holding Shift/Ctrl/Meta
+        if (natives.getRepeat(e)) return;
         const el = targetResolver.getEditableTarget(e, false);
         if (el && !natives.isReadOnly(el) && !natives.isDisabled(el)) {
           const snap = { el, ts: natives.perfNow(), sabotaged: false };
@@ -146,6 +148,11 @@ export function createKeyboardGuard({
         if (listenerTracker.hasPageListenerOnPath(path, ['keydown', 'keypress'])) {
           reportUnblocked('keydown-shortcut', target);
         }
+      } else {
+        // Any non-paste, non-modifier keydown (e.g. Shift+A, Shift+Tab, Ctrl+Enter)
+        // ends both the paste keyup guard window and any active modifier snapshot.
+        if (lastPasteKey) lastPasteKey = null;
+        if (modifierSnapshot) modifierSnapshot = null;
       }
     },
     true
@@ -198,6 +205,7 @@ export function createKeyboardGuard({
       ) {
         const target =
           targetResolver.getEditableTarget(e, true) || (lastPasteKey && lastPasteKey.target);
+        lastPasteKey = null;
         if (target) {
           natives.stopImmediatePropagation(e);
           const path = natives.composedPath(e);

@@ -109,6 +109,35 @@ export function createTelemetryService({ rulesStore, tabStatsStore, badgeControl
     const senderOrigin = (sender && typeof sender.origin === 'string' && sender.origin) || '';
     const tabUrl = (sender.tab && sender.tab.url) || '';
     const matchUrl = getEffectiveUrlForMatching(frameUrl, tabUrl, senderOrigin);
+    if (!matchUrl) {
+      return { ok: false, error: 'unmatched_frame' };
+    }
+
+    const now = Date.now();
+    const outcome = await rulesStore.mutateRules(
+      (rules, settings) => {
+        if (!settings.globalEnabled) return { changed: false, rules, active: false };
+        const matchedIds = new Set(findMatchingRules(matchUrl, rules).map((r) => r.id));
+        if (matchedIds.size === 0) return { changed: false, rules, active: false };
+        const next = rules.map((r) =>
+          matchedIds.has(r.id)
+            ? {
+                ...r,
+                neutralizedCount: r.neutralizedCount + 1,
+                matchCount: Math.max(1, r.matchCount),
+                lastMatchedAt: r.lastMatchedAt || now,
+                lastNeutralizedAt: now,
+              }
+            : r
+        );
+        return { changed: true, rules: next, active: true };
+      },
+      { syncToCloud: false }
+    );
+
+    if (!outcome || !outcome.active) {
+      return { ok: false, error: 'inactive' };
+    }
 
     if (tabId !== null) {
       await tabStatsStore.recordTabEvent(tabId, {
@@ -117,33 +146,6 @@ export function createTelemetryService({ rulesStore, tabStatsStore, badgeControl
         technique: msg.technique,
         tag: safeTag,
       });
-    }
-
-    if (matchUrl) {
-      const now = Date.now();
-      await rulesStore.mutateRules(
-        (rules, settings) => {
-          if (!settings.globalEnabled) return { changed: false, rules };
-          const matchedIds = new Set(findMatchingRules(matchUrl, rules).map((r) => r.id));
-          if (matchedIds.size === 0) return { changed: false, rules };
-          const next = rules.map((r) =>
-            matchedIds.has(r.id)
-              ? {
-                  ...r,
-                  neutralizedCount: r.neutralizedCount + 1,
-                  matchCount: Math.max(1, r.matchCount),
-                  lastMatchedAt: r.lastMatchedAt || now,
-                  lastNeutralizedAt: now,
-                }
-              : r
-          );
-          return { changed: true, rules: next };
-        },
-        { syncToCloud: false }
-      );
-    }
-
-    if (tabId !== null) {
       await badgeController.updateBadge(tabId);
     }
     return { ok: true };

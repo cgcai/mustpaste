@@ -30,18 +30,24 @@ export function createListenerTracker(natives) {
     else natives.mapSet(map, type, next);
   }
 
+  function isValidListener(listener) {
+    return typeof listener === 'function' || (typeof listener === 'object' && listener !== null);
+  }
+
   EventTarget.prototype.addEventListener = function addEventListener(type, listener, options) {
-    if (listener != null && typeof type === 'string') {
+    const result = natives.addEventListener(this, type, listener, options);
+    if (typeof type === 'string' && isValidListener(listener)) {
       adjustCount(this, type, 1);
     }
-    return natives.addEventListener(this, type, listener, options);
+    return result;
   };
 
   EventTarget.prototype.removeEventListener = function removeEventListener(type, listener, options) {
-    if (listener != null && typeof type === 'string') {
+    const result = natives.removeEventListener(this, type, listener, options);
+    if (typeof type === 'string' && isValidListener(listener)) {
       adjustCount(this, type, -1);
     }
-    return natives.removeEventListener(this, type, listener, options);
+    return result;
   };
 
   function hasPageListenerOnPath(path, types) {

@@ -10,15 +10,33 @@ export function createReversionGuard({
   isModifierKey,
   reportUnblocked,
 }) {
+  // Reuse a single lazy MessageChannel with a FIFO queue (avoids leaking per-char MessagePorts)
+  let yieldChannel = null;
+  const yieldQueue = [];
+
   function yieldTask() {
     return new natives.PromiseCtor((resolve) => {
       if (natives.MessageChannelCtor && natives.portPostMessage && natives.portSetOnMessage) {
         try {
-          const ch = new natives.MessageChannelCtor();
-          natives.portSetOnMessage(ch.port1, () => resolve());
-          natives.portPostMessage(ch.port2, null);
-          return;
-        } catch (_) {}
+          if (!yieldChannel) {
+            const ch = new natives.MessageChannelCtor();
+            natives.portSetOnMessage(ch.port1, () => {
+              const fn = natives.arrShift(yieldQueue);
+              if (fn) fn();
+            });
+            yieldChannel = ch;
+          }
+          natives.arrPush(yieldQueue, resolve);
+          try {
+            natives.portPostMessage(yieldChannel.port2, null);
+            return;
+          } catch (_) {
+            natives.arrPop(yieldQueue);
+            yieldChannel = null;
+          }
+        } catch (_) {
+          yieldChannel = null;
+        }
       }
       natives.setTimeout(resolve, 0);
     });
@@ -164,17 +182,22 @@ export function createReversionGuard({
       }
 
       if (!run.cancelled && state.enabled && natives.getIsConnected(target) && rest.length > 0) {
-        const nextVal = natives.strSlice(prefix + built + rest + suffix, 0, maxLen);
-        natives.setNativeValue(target, nextVal);
-        natives.dispatchEvent(
-          target,
-          new natives.InputEventCtor('input', {
-            bubbles: true,
-            cancelable: false,
-            inputType: 'insertText',
-            data: isPassword ? null : rest,
-          })
-        );
+        const avail = natives.mathMax(0, maxLen - (prefix.length + built.length + suffix.length));
+        if (avail > 0) {
+          const tail = natives.strSlice(rest, 0, avail);
+          const nextVal = prefix + built + tail + suffix;
+          natives.setNativeValue(target, nextVal);
+          natives.safeSetCaret(target, prefix.length + built.length + tail.length);
+          natives.dispatchEvent(
+            target,
+            new natives.InputEventCtor('input', {
+              bubbles: true,
+              cancelable: false,
+              inputType: 'insertText',
+              data: isPassword ? null : tail,
+            })
+          );
+        }
       }
 
       if (!run.cancelled && state.enabled && natives.getIsConnected(target)) {
@@ -196,7 +219,7 @@ export function createReversionGuard({
       try {
         natives.focus(target);
       } catch (_) {}
-      const { chars } = sliceCodePoints(pastedText, PER_CHAR_LIMIT, natives);
+      const { chars, rest } = sliceCodePoints(pastedText, PER_CHAR_LIMIT, natives);
       for (let i = 0; i < chars.length; i++) {
         if (run.cancelled || !state.enabled || !natives.getIsConnected(target)) return;
         // M3 Security Fix: abort immediately if focus/selection drifted out of target
@@ -207,6 +230,17 @@ export function createReversionGuard({
           break;
         }
         await yieldTask();
+      }
+      if (
+        !run.cancelled &&
+        state.enabled &&
+        natives.getIsConnected(target) &&
+        rest.length > 0 &&
+        isSelectionInsideTarget(target)
+      ) {
+        try {
+          natives.execCommand(document, 'insertText', false, rest);
+        } catch (_) {}
       }
     } finally {
       if (natives.weakMapGet(activeRuns, target) === run) {

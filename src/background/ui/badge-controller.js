@@ -1,14 +1,11 @@
 import { findMatchingRules } from '../../shared/rule-model.js';
 
 export function createBadgeController(rulesStore, tabStatsStore) {
-  async function updateBadge(tabId) {
-    if (typeof tabId !== 'number' || tabId < 0) return;
+  let refreshInFlight = null;
+  let refreshQueued = false;
+
+  async function applyBadgeForTab(tabId, url, settings, tabState) {
     try {
-      const [settings, tabState, url] = await Promise.all([
-        rulesStore.getSettings(),
-        tabStatsStore.getTabState(tabId),
-        tabStatsStore.getTabUrl(tabId),
-      ]);
       const count = tabState ? tabState.count || 0 : 0;
       const matches = findMatchingRules(url, settings.rules);
 
@@ -34,13 +31,53 @@ export function createBadgeController(rulesStore, tabStatsStore) {
     }
   }
 
-  async function refreshAllBadges() {
+  async function updateBadge(tabId) {
+    if (typeof tabId !== 'number' || tabId < 0) return;
     try {
-      const tabs = await chrome.tabs.query({});
+      const [settings, tabState, url] = await Promise.all([
+        rulesStore.getSettings(),
+        tabStatsStore.getTabState(tabId),
+        tabStatsStore.getTabUrl(tabId),
+      ]);
+      await applyBadgeForTab(tabId, url, settings, tabState);
+    } catch (_) {
+      // Tab may have closed
+    }
+  }
+
+  async function doRefreshAllBadges() {
+    try {
+      const [settings, allTabStates, tabs] = await Promise.all([
+        rulesStore.getSettings(),
+        tabStatsStore.getAllTabStates(),
+        chrome.tabs.query({}),
+      ]);
       await Promise.all(
-        tabs.filter((t) => typeof t.id === 'number').map((t) => updateBadge(t.id))
+        tabs
+          .filter((t) => typeof t.id === 'number')
+          .map((t) => {
+            const tabState = allTabStates[String(t.id)] || null;
+            const url = t.url || (tabState && tabState.url) || '';
+            return applyBadgeForTab(t.id, url, settings, tabState);
+          })
       );
     } catch (_) {}
+  }
+
+  function refreshAllBadges() {
+    if (refreshInFlight) {
+      refreshQueued = true;
+      return refreshInFlight;
+    }
+    refreshInFlight = (async () => {
+      do {
+        refreshQueued = false;
+        await doRefreshAllBadges();
+      } while (refreshQueued);
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+    return refreshInFlight;
   }
 
   return { updateBadge, refreshAllBadges };

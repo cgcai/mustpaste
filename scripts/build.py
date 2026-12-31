@@ -140,8 +140,10 @@ def ensure_esbuild() -> pathlib.Path:
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     url = f"https://registry.npmjs.org/@esbuild/{pkg_name}/-/{pkg_name}-{ESBUILD_VERSION}.tgz"
+    if not url.startswith("https://registry.npmjs.org/@esbuild/"):
+        raise RuntimeError(f"Refusing unexpected esbuild download URL: {url}")
     print(f"Downloading standalone esbuild {ESBUILD_VERSION} ({pkg_name})...")
-    with urllib.request.urlopen(url, timeout=30) as resp:
+    with urllib.request.urlopen(url, timeout=30) as resp:  # noqa: S310
         raw = resp.read()
 
     verify_sha256(raw, expected_tgz_sha256, f"tarball {url}")
@@ -200,12 +202,14 @@ def run_esbuild(esbuild_bin: pathlib.Path, args: list[str]) -> None:
         raise RuntimeError(f"esbuild failed with exit code {res.returncode}: {' '.join(args)}")
 
 
-def build(out_dir: pathlib.Path, dev: bool = False, quiet: bool = False) -> None:
-    esbuild_bin = ensure_esbuild()
-    clean_output_dir(out_dir)
-    copy_static_assets(out_dir)
+def _build_into(stage_dir: pathlib.Path, esbuild_bin: pathlib.Path, dev: bool) -> None:
+    copy_static_assets(stage_dir)
 
-    mode_flags = ["--sourcemap=inline", "--define:__DEV__=true"] if dev else ["--minify", "--define:__DEV__=false"]
+    mode_flags = (
+        ["--sourcemap=inline", "--define:__DEV__=true"]
+        if dev
+        else ["--minify", "--define:__DEV__=false"]
+    )
 
     for rel_src, rel_dst in JS_ENTRYPOINTS:
         run_esbuild(
@@ -217,7 +221,7 @@ def build(out_dir: pathlib.Path, dev: bool = False, quiet: bool = False) -> None
                 "--target=chrome120",
                 "--charset=utf8",
                 *mode_flags,
-                f"--outfile={out_dir / rel_dst}",
+                f"--outfile={stage_dir / rel_dst}",
             ],
         )
 
@@ -229,9 +233,26 @@ def build(out_dir: pathlib.Path, dev: bool = False, quiet: bool = False) -> None
                 "--bundle",
                 "--charset=utf8",
                 *([] if dev else ["--minify"]),
-                f"--outfile={out_dir / rel_dst}",
+                f"--outfile={stage_dir / rel_dst}",
             ],
         )
+
+
+def build(out_dir: pathlib.Path, dev: bool = False, quiet: bool = False) -> None:
+    esbuild_bin = ensure_esbuild()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Stage into a temporary directory first so a failed build never leaves out_dir half-deleted.
+    with tempfile.TemporaryDirectory(prefix=".mustpaste-stage-", dir=str(out_dir.parent)) as tmp:
+        stage_dir = pathlib.Path(tmp)
+        _build_into(stage_dir=stage_dir, esbuild_bin=esbuild_bin, dev=dev)
+        clean_output_dir(out_dir)
+        for child in stage_dir.iterdir():
+            dst = out_dir / child.name
+            if child.is_dir():
+                shutil.copytree(child, dst)
+            else:
+                shutil.copy2(child, dst)
 
     if quiet:
         return

@@ -169,3 +169,40 @@ def test_concurrent_rule_and_global_mutations_are_serialized(clean_dashboard):
     assert res["globalEnabled"] is True
     patterns = {r["pattern"] for r in res["rules"]}
     assert patterns == {"https://c1.example/*", "https://c2.example/*", "https://c3.example/*"}
+
+
+def test_concurrent_migrations_and_rule_mutations_are_serialized(clean_dashboard):
+    """Concurrent RUN_MIGRATIONS and ADD_RULE RPCs must serialize on mutationChain without losing rules."""
+    _, dash = clean_dashboard
+    res = dash.evaluate(
+        """async () => {
+            await Promise.all([
+                chrome.runtime.sendMessage({ type: 'ADD_RULE', pattern: 'https://m1.example/*' }),
+                chrome.runtime.sendMessage({ type: 'RUN_MIGRATIONS', reason: 'update' }),
+                chrome.runtime.sendMessage({ type: 'ADD_RULE', pattern: 'https://m2.example/*' }),
+                chrome.runtime.sendMessage({ type: 'RUN_MIGRATIONS', reason: 'manual' }),
+                chrome.runtime.sendMessage({ type: 'ADD_RULE', pattern: 'https://m3.example/*' }),
+            ]);
+            return await chrome.runtime.sendMessage({ type: 'GET_DASHBOARD_STATE' });
+        }"""
+    )
+    patterns = {r["pattern"] for r in res["rules"]}
+    assert patterns == {"https://m1.example/*", "https://m2.example/*", "https://m3.example/*"}
+
+
+def test_dashboard_inline_edit_preserves_draft_on_validation_error(clean_dashboard):
+    """Invalid pattern submission during inline edit must show error without wiping user's draft text."""
+    _, dash = clean_dashboard
+    dash.locator("#dash-rule-input").fill("https://draft.example/*")
+    dash.locator("#dash-btn-add").click()
+    expect(dash.locator("#kpi-total")).to_have_text("1")
+
+    row = dash.locator("#dash-rules-body tr").first
+    row.locator(".dash-btn-edit").click()
+    row.locator(".dash-edit-pattern").fill("ftp://invalid-draft.example/*")
+    row.locator(".dash-edit-note").fill("Unsaved note draft")
+    row.locator(".dash-edit-pattern").press("Enter")
+
+    expect(row.locator(".dash-edit-error")).to_be_visible()
+    expect(row.locator(".dash-edit-pattern")).to_have_value("ftp://invalid-draft.example/*")
+    expect(row.locator(".dash-edit-note")).to_have_value("Unsaved note draft")

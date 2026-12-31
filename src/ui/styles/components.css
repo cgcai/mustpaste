@@ -47,6 +47,11 @@
   transform: translateX(18px);
 }
 
+.switch input:focus-visible + .slider {
+  outline: 2px solid var(--sky-400);
+  outline-offset: 2px;
+}
+
 .pill {
   font-size: 10px;
   font-weight: 700;
@@ -104,6 +109,11 @@
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--sky-400);
+  outline-offset: 2px;
 }
 
 .btn-primary {

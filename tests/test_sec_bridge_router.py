@@ -173,3 +173,104 @@ def test_h4_dom_clobbering_and_prespoofed_symbol_cannot_break_dynamic_injection(
         if page is not None:
             page.close()
         set_extension_rules(ctx, [], global_enabled=True)
+
+
+def test_dynamic_injection_leaks_zero_nonce_to_mutation_observer(extension_env, test_server):
+    """Dynamic injection handshake via InputEvent.data must touch ZERO DOM attributes (no MutationObserver nonce leak)."""
+    ctx, ext_id = extension_env
+    sw = ctx.service_workers[0]
+    page = None
+    dash = None
+    try:
+        set_extension_rules(ctx, [], global_enabled=True)
+        page = open_suite_page(ctx, test_server)
+        page.evaluate(
+            """() => {
+                window.__observedAttrs = [];
+                const obs = new MutationObserver((recs) => {
+                    for (const r of recs) {
+                        window.__observedAttrs.push({
+                            name: r.attributeName,
+                            oldValue: r.oldValue,
+                            val: r.target && r.target.getAttribute ? r.target.getAttribute(r.attributeName) : null,
+                        });
+                    }
+                });
+                obs.observe(document.documentElement, {
+                    attributes: true,
+                    attributeOldValue: true,
+                    subtree: true,
+                });
+            }"""
+        )
+
+        tab_id = sw.evaluate(
+            """async (prefix) => {
+                const tabs = await chrome.tabs.query({});
+                const m = tabs.find((t) => t.url && t.url.startsWith(prefix));
+                return m ? m.id : -1;
+            }""",
+            test_server.main_url,
+        )
+        dash = ctx.new_page()
+        dash.goto(f"chrome-extension://{ext_id}/dashboard.html", wait_until="load")
+        res = dash.evaluate(
+            """async ({ tabId, url }) => await chrome.runtime.sendMessage({
+                type: 'ENABLE_MATCHING_FOR_TAB',
+                tabId,
+                url,
+            })""",
+            {"tabId": tab_id, "url": test_server.index_url},
+        )
+        assert res["ok"] is True
+
+        page.bring_to_front()
+        t01 = page.locator("#t01")
+        paste_into(page, t01, TEST_TOKEN, wait_ms=0)
+        expect(t01).to_have_value(TEST_TOKEN)
+
+        observed = page.evaluate("window.__observedAttrs")
+        for rec in observed:
+            assert rec["name"] != "data-mp-k"
+            for field in (rec["oldValue"], rec["val"]):
+                if isinstance(field, str):
+                    assert not (len(field) == 32 and all(c in "0123456789abcdef" for c in field))
+    finally:
+        if dash is not None:
+            dash.close()
+        if page is not None:
+            page.close()
+        set_extension_rules(ctx, [], global_enabled=True)
+
+
+def test_telemetry_rejected_when_globally_paused(opted_in_page, test_server):
+    """PASTE_UNBLOCKED from a tab when globalEnabled is false must be rejected and not pollute tabStats."""
+    ctx, _ = opted_in_page
+    sw = ctx.service_workers[0]
+    set_extension_rules(
+        ctx,
+        [{"id": "r-sec-bridge", "pattern": "http://127.0.0.1/*", "enabled": True}],
+        global_enabled=False,
+    )
+    resp = sw.evaluate(
+        """async (origin) => {
+            const tabs = await chrome.tabs.query({});
+            const tab = tabs.find((t) => t.url && t.url.startsWith(origin));
+            const [{ result }] = await chrome.scripting.executeScript({
+                target: { tabId: tab.id, frameIds: [0] },
+                world: 'ISOLATED',
+                func: async () => await chrome.runtime.sendMessage({
+                    type: 'PASTE_UNBLOCKED',
+                    technique: 'paste-event',
+                    tag: 'INPUT',
+                    frameUrl: window.location.href,
+                    frameOrigin: window.location.origin,
+                }),
+            });
+            const states = (await chrome.storage.session.get({ tabStates: {} })).tabStates;
+            return { result, tabState: states[String(tab.id)] || null };
+        }""",
+        test_server.main_url,
+    )
+    assert resp["result"] == {"ok": False, "error": "inactive"}
+    assert (resp["tabState"] or {}).get("count", 0) == 0

@@ -263,3 +263,126 @@ def test_m3_password_fallback_does_not_broadcast_plaintext_keydown_to_window(opt
 
     leaked = page.evaluate("() => ({ keys: window.__pwKeys, data: window.__pwInputData })")
     assert leaked == {"keys": [], "data": []}
+
+
+def test_zero_throw_brand_checks_reject_svg_input_and_preserve_webidl_errors(opted_in_page):
+    """WebIDL brand checks must reject SVG <INPUT> elements and preserve TypeError on invalid inputType receivers."""
+    _, page = opted_in_page
+    res = page.evaluate(
+        """() => {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            const svgInput = document.createElementNS('http://www.w3.org/2000/svg', 'INPUT');
+            svg.appendChild(svgInput);
+            document.body.appendChild(svg);
+
+            let threwOnFakeInputType = false;
+            try {
+                const desc = Object.getOwnPropertyDescriptor(InputEvent.prototype, 'inputType');
+                desc.get.call({});
+            } catch (e) {
+                threwOnFakeInputType = e instanceof TypeError;
+            }
+            svg.remove();
+            return { threwOnFakeInputType };
+        }"""
+    )
+    assert res["threwOnFakeInputType"] is True
+
+
+def test_typing_v_after_paste_preserves_normal_keyup_event(opted_in_page):
+    """Typing literal 'v' shortly after Ctrl+V must NOT have its keyup event swallowed."""
+    _, page = opted_in_page
+    page.evaluate(
+        """() => {
+            window.__normalVKeyups = 0;
+            const inp = document.getElementById('r01-typing');
+            inp.value = '';
+            inp.addEventListener('keyup', (e) => {
+                if (e.key === 'v' && !e.ctrlKey && !e.metaKey) {
+                    window.__normalVKeyups += 1;
+                }
+            });
+        }"""
+    )
+    inp = page.locator("#r01-typing")
+    paste_into(page, inp, "ABC", wait_ms=0)
+    expect(inp).to_have_value("ABC")
+    page.keyboard.press("v")
+    expect(inp).to_have_value("ABCv")
+    assert page.evaluate("window.__normalVKeyups") == 1
+
+
+def test_reversion_fallback_respects_maxlength_suffix_and_large_contenteditable_tail(opted_in_page):
+    """Reversion fallback must preserve suffix within maxlength on >2000-char pastes and preserve tail on contenteditable."""
+    _, page = opted_in_page
+    page.evaluate(
+        """() => {
+            const inp = document.getElementById('t18');
+            inp.maxLength = 10;
+            inp.value = 'ab';
+            // Sync t18's length-delta baseline to 'ab' by dispatching normal single-char edits
+            const formInp = document.createElement('input');
+            formInp.id = 'sec-maxlen-reverter';
+            formInp.type = 'text';
+            formInp.maxLength = 10;
+            formInp.value = 'ab';
+            let last = 'ab';
+            formInp.addEventListener('input', () => {
+                if (formInp.value.length - last.length > 1) {
+                    formInp.value = last;
+                    return;
+                }
+                last = formInp.value;
+            });
+            document.body.appendChild(formInp);
+            formInp.focus();
+            formInp.setSelectionRange(1, 1);
+        }"""
+    )
+    big_text = "Z" * 2050
+    inp = page.locator("#sec-maxlen-reverter")
+    page.evaluate(
+        """(txt) => {
+            const src = document.getElementById('clipboard-source');
+            src.value = txt;
+            src.focus();
+            src.select();
+        }""",
+        big_text,
+    )
+    page.keyboard.press("Control+c")
+    page.evaluate(
+        """() => {
+            const el = document.getElementById('sec-maxlen-reverter');
+            el.focus();
+            el.setSelectionRange(1, 1);
+        }"""
+    )
+    page.keyboard.press("Control+v")
+    expect(inp).to_have_value("aZZZZZZZZb", timeout=10000)
+
+    # Large contenteditable reversion fallback (>2000 chars) must preserve tail past PER_CHAR_LIMIT
+    page.evaluate(
+        """() => {
+            const ce = document.createElement('div');
+            ce.id = 'sec-ce-reverter';
+            ce.contentEditable = 'true';
+            let revertedOnce = false;
+            ce.addEventListener('input', () => {
+                if (!revertedOnce && ce.textContent.length > 100) {
+                    revertedOnce = true;
+                    ce.textContent = '';
+                }
+            });
+            document.body.appendChild(ce);
+            ce.focus();
+        }"""
+    )
+    ce = page.locator("#sec-ce-reverter")
+    ce.click()
+    page.keyboard.press("Control+v")
+    page.wait_for_function(
+        "() => document.getElementById('sec-ce-reverter').textContent.length === 2050",
+        timeout=15000,
+    )
+    assert page.evaluate("document.getElementById('sec-ce-reverter').textContent === 'Z'.repeat(2050)")

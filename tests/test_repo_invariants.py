@@ -93,6 +93,15 @@ def test_static_security_invariants():
     manifest = json.loads((EXT_DIR / "manifest.json").read_text(encoding="utf-8"))
     assert "content_scripts" not in manifest
 
+    # 6. Zero DOM-attribute nonce channel (data-mp-k) anywhere in src/
+    for js_file in SRC_DIR.rglob("*.js"):
+        code = _strip_js_comments(js_file.read_text(encoding="utf-8"))
+        assert "data-mp-k" not in code, f"DOM-attribute nonce leaked back into {js_file.relative_to(ROOT_DIR)}"
+
+    # 7. Core open-source engineering docs & CI workflow present
+    for rel in ("README.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md", ".github/workflows/ci.yml"):
+        assert (ROOT_DIR / rel).is_file(), f"Expected repository file missing: {rel}"
+
 
 def test_ruff_lint_clean():
     """All Python files under scripts/, tests/, and test-suite/ must pass ruff lint cleanly."""

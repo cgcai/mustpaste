@@ -13,9 +13,9 @@ function sameSortedStrings(a, b) {
 }
 
 function buildDesiredScripts(activePatterns) {
-  // Chrome MV3 requires path === '/*' (or '<all_urls>') whenever matchOriginAsFallback is true.
+  // Chrome MV3 requires path === '/*' (or '<all_urls>' / 'file:///*') when matchOriginAsFallback is true.
   const canMatchOriginAsFallback = activePatterns.every(
-    (p) => p === '<all_urls>' || /^[^:]+:\/\/[^/]+\/\*$/.test(p)
+    (p) => p === '<all_urls>' || p === 'file:///*' || /^[^:]+:\/\/[^/]+\/\*$/.test(p)
   );
   return [
     {
@@ -42,6 +42,19 @@ function buildDesiredScripts(activePatterns) {
   ];
 }
 
+function scriptConfigMatches(existingScript, desiredScript) {
+  return (
+    existingScript.id === desiredScript.id &&
+    existingScript.world === desiredScript.world &&
+    existingScript.runAt === desiredScript.runAt &&
+    Boolean(existingScript.allFrames) === Boolean(desiredScript.allFrames) &&
+    Boolean(existingScript.matchOriginAsFallback) === Boolean(desiredScript.matchOriginAsFallback) &&
+    sameSortedStrings((existingScript.matches || []).slice().sort(), desiredScript.matches) &&
+    sameSortedStrings((existingScript.js || []).slice().sort(), (desiredScript.js || []).slice().sort()) &&
+    sameSortedStrings((existingScript.css || []).slice().sort(), (desiredScript.css || []).slice().sort())
+  );
+}
+
 export function createScriptRegistrar(rulesStore) {
   let syncChain = Promise.resolve();
 
@@ -63,15 +76,6 @@ export function createScriptRegistrar(rulesStore) {
       existing.length === 2 &&
       existing.every((s) => s.id === SCRIPT_IDS.MAIN || s.id === SCRIPT_IDS.BRIDGE);
 
-    if (activePatterns.length === 0 && existingIds.length === 0) return;
-    if (
-      activePatterns.length > 0 &&
-      hasExactPair &&
-      existing.every((s) => sameSortedStrings((s.matches || []).slice().sort(), activePatterns))
-    ) {
-      return;
-    }
-
     if (activePatterns.length === 0) {
       if (existingIds.length > 0) {
         await chrome.scripting.unregisterContentScripts({ ids: existingIds });
@@ -80,6 +84,16 @@ export function createScriptRegistrar(rulesStore) {
     }
 
     const desired = buildDesiredScripts(activePatterns);
+    const existingById = new Map(existing.map((s) => [s.id, s]));
+    if (
+      hasExactPair &&
+      desired.every((d) => {
+        const cur = existingById.get(d.id);
+        return cur ? scriptConfigMatches(cur, d) : false;
+      })
+    ) {
+      return;
+    }
 
     if (hasExactPair && typeof chrome.scripting.updateContentScripts === 'function') {
       await chrome.scripting.updateContentScripts(desired);
@@ -113,25 +127,42 @@ export function createScriptRegistrar(rulesStore) {
     }
     if (!liveUrl || findMatchingRules(liveUrl, settings.rules).length === 0) return;
 
+    // Deliberately target frameIds: [0] only during dynamic opt-in so unrelated cross-origin
+    // iframes on the live page never receive scripts without matching a rule.
+    let mainInjected = false;
     try {
       const probe = await chrome.scripting.executeScript({
         target: { tabId, frameIds: [0] },
         world: 'ISOLATED',
         func: () => {
           if (window.__mustPasteBridgeInstalled || window.__mustPasteInjecting) {
-            return true;
+            return { alreadyInstalled: true, url: '' };
           }
           window.__mustPasteInjecting = true;
-          return false;
+          return { alreadyInstalled: false, url: window.location.href || '' };
         },
       });
-      if (probe && probe[0] && probe[0].result === true) return;
+      const probeRes = probe && probe[0] && probe[0].result;
+      if (!probeRes || probeRes.alreadyInstalled) return;
+
+      // Re-verify the frame's live document URL to close any navigation TOCTOU window
+      if (!probeRes.url || findMatchingRules(probeRes.url, settings.rules).length === 0) {
+        await chrome.scripting.executeScript({
+          target: { tabId, frameIds: [0] },
+          world: 'ISOLATED',
+          func: () => {
+            window.__mustPasteInjecting = false;
+          },
+        });
+        return;
+      }
 
       await chrome.scripting.executeScript({
         target: { tabId, frameIds: [0] },
         files: ['content-main.js'],
         world: 'MAIN',
       });
+      mainInjected = true;
       await chrome.scripting.executeScript({
         target: { tabId, frameIds: [0] },
         files: ['content-bridge.js'],
@@ -146,15 +177,18 @@ export function createScriptRegistrar(rulesStore) {
       if (!EXPECTED_INJECT_ERROR_RE.test(msg)) {
         console.warn('[MustPaste] Unexpected dynamic injection error:', err);
       }
-      try {
-        await chrome.scripting.executeScript({
-          target: { tabId, frameIds: [0] },
-          world: 'ISOLATED',
-          func: () => {
-            window.__mustPasteInjecting = false;
-          },
-        });
-      } catch (__) {}
+      // Only release the injection lock if MAIN did not execute (never double-wrap prototypes)
+      if (!mainInjected) {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId, frameIds: [0] },
+            world: 'ISOLATED',
+            func: () => {
+              window.__mustPasteInjecting = false;
+            },
+          });
+        } catch (__) {}
+      }
     }
   }
 

@@ -1,9 +1,10 @@
 import {
   ALLOWED_TECHNIQUES,
-  HANDSHAKE_ATTR,
   HANDSHAKE_EVENT,
   HANDSHAKE_READY_EVENT,
 } from '../../shared/constants.js';
+
+const DYNAMIC_HANDSHAKE_TIMEOUT_MS = 5000;
 
 function isHex32(s, natives) {
   if (typeof s !== 'string' || s.length !== 32) return false;
@@ -17,30 +18,40 @@ function isHex32(s, natives) {
 }
 
 /**
- * Private, zero-postMessage MAIN <-> ISOLATED channel authenticated by a 128-bit
- * random nonce exchanged synchronously at document_start before page scripts run.
+ * Private, zero-postMessage, zero-DOM-attribute MAIN <-> ISOLATED channel authenticated
+ * by a 128-bit random nonce exchanged synchronously via InputEvent.data (C++ WebIDL slot,
+ * never written to DOM attributes so MutationObserver cannot capture attributeOldValue).
  * Order-independent: works whether MAIN or ISOLATED executes first.
  * Immune to Function.prototype.call, RegExp.prototype, and DOM clobbering.
  */
 export function createBridgeChannel(natives, state) {
   let channelNonce = null;
+  let dynamicCloseTimer = null;
 
-  const onHandshake = () => {
+  const closeHandshakeWindow = () => {
+    natives.removeEventListener(window, HANDSHAKE_EVENT, onHandshake, true);
+    if (dynamicCloseTimer !== null) {
+      natives.clearTimeout(dynamicCloseTimer);
+      dynamicCloseTimer = null;
+    }
+  };
+
+  const onHandshake = (e) => {
     if (channelNonce) return;
-    const root = natives.getDocElement(document);
-    if (!root) return;
-    const candidate = natives.getAttribute(root, HANDSHAKE_ATTR);
-    natives.removeAttribute(root, HANDSHAKE_ATTR);
+    const candidate = natives.getInputData(e);
     if (!isHex32(candidate, natives)) return;
 
     channelNonce = candidate;
-    natives.removeEventListener(window, HANDSHAKE_EVENT, onHandshake, true);
+    natives.stopImmediatePropagation(e);
+    // Synchronous ACK to ISOLATED without touching any DOM attribute
+    natives.preventDefault(e);
+    closeHandshakeWindow();
 
     natives.addEventListener(
       window,
       `mp_${channelNonce}_on`,
-      (e) => {
-        natives.stopImmediatePropagation(e);
+      (ev) => {
+        natives.stopImmediatePropagation(ev);
         state.enabled = true;
       },
       true
@@ -49,8 +60,8 @@ export function createBridgeChannel(natives, state) {
     natives.addEventListener(
       window,
       `mp_${channelNonce}_off`,
-      (e) => {
-        natives.stopImmediatePropagation(e);
+      (ev) => {
+        natives.stopImmediatePropagation(ev);
         state.enabled = false;
       },
       true
@@ -59,18 +70,21 @@ export function createBridgeChannel(natives, state) {
 
   natives.addEventListener(window, HANDSHAKE_EVENT, onHandshake, true);
 
-  // Close the handshake window once DOMContentLoaded fires if registered during loading
+  // Close the handshake window once DOMContentLoaded fires (or shortly after dynamic injection)
   if (natives.getDocReadyState(document) === 'loading') {
     natives.addEventListener(
       document,
       'DOMContentLoaded',
       () => {
-        if (!channelNonce) {
-          natives.removeEventListener(window, HANDSHAKE_EVENT, onHandshake, true);
-        }
+        if (!channelNonce) closeHandshakeWindow();
       },
       { once: true, capture: true }
     );
+  } else {
+    dynamicCloseTimer = natives.setTimeout(() => {
+      dynamicCloseTimer = null;
+      if (!channelNonce) closeHandshakeWindow();
+    }, DYNAMIC_HANDSHAKE_TIMEOUT_MS);
   }
 
   // If ISOLATED ran before MAIN, notify it synchronously that MAIN is ready for the nonce

@@ -46,7 +46,8 @@ export function createImportExportService({ rulesStore, scriptRegistrar, badgeCo
         skipped += 1;
         continue;
       }
-      const clean = pickCanonicalRuleFields(stripDangerousKeys(raw));
+      // Allowlist canonical fields in O(1) before recursive key stripping to ignore bloat keys
+      const clean = stripDangerousKeys(pickCanonicalRuleFields(raw));
       const normPat = normalizeRulePattern(clean.pattern);
       if (!normPat.ok) {
         skipped += 1;

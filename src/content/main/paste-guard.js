@@ -54,12 +54,13 @@ export function installPasteGuards({
         // were bypassed by stopImmediatePropagation().
         const isContentEditable = natives.isHTMLElement(target) && natives.getIsContentEditable(target);
         const beforeText = isContentEditable ? natives.getTextContent(target) : '';
+        const selectedText = isContentEditable ? natives.getSelectionText(document) : '';
         natives.preventDefault(e);
         if (pastedText.length > 0) {
           try {
             natives.execCommand(document, 'insertText', false, pastedText);
           } catch (_) {}
-          if (isContentEditable) {
+          if (isContentEditable && selectedText !== pastedText) {
             reversionGuard.scheduleReversionGuard(target, {
               pastedText,
               beforeText,

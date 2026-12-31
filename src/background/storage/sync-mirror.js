@@ -5,8 +5,15 @@ function clampChunkCount(val) {
   return Math.min(LIMITS.MAX_SYNC_ITEMS, Math.floor(Math.max(0, Number(val) || 0)));
 }
 
-// Stay well below Chrome's 8,192-byte per-item chrome.storage.sync quota
-const MAX_CHUNK_BYTES = 5500;
+// Stay safely below Chrome's 8,192-byte per-item and 102,400-byte total chrome.storage.sync quotas
+const MAX_CHUNK_UTF8_BYTES = 7000;
+const MAX_TOTAL_SYNC_UTF8_BYTES = 92000;
+const MAX_CHUNK_KEY_OVERHEAD_BYTES = 24;
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(str) {
+  return utf8Encoder.encode(str).byteLength;
+}
 
 function toCompactSyncRule(rule) {
   const norm = normalizeRuleRecord(rule);
@@ -20,18 +27,18 @@ function toCompactSyncRule(rule) {
   };
 }
 
-function chunkRules(compactRules) {
+export function chunkRulesForSync(compactRules, maxChunkBytes = MAX_CHUNK_UTF8_BYTES) {
   const chunks = [];
   let current = [];
-  let currentBytes = 2; // "[]"
+  let currentBytes = MAX_CHUNK_KEY_OVERHEAD_BYTES + 2; // key + "[]"
 
   for (const rule of compactRules) {
     const serialized = JSON.stringify(rule);
-    const size = serialized.length + 1;
-    if (current.length > 0 && currentBytes + size > MAX_CHUNK_BYTES) {
+    const size = utf8ByteLength(serialized) + 1; // + comma
+    if (current.length > 0 && currentBytes + size > maxChunkBytes) {
       chunks.push(current);
       current = [rule];
-      currentBytes = 2 + size;
+      currentBytes = MAX_CHUNK_KEY_OVERHEAD_BYTES + 2 + size;
     } else {
       current.push(rule);
       currentBytes += size;
@@ -51,22 +58,35 @@ export async function writeRulesToSync(rules, globalEnabled) {
   if (!chrome.storage || !chrome.storage.sync) return;
   try {
     const compact = (Array.isArray(rules) ? rules : []).map(toCompactSyncRule);
-    const chunks = chunkRules(compact);
+    const chunks = chunkRulesForSync(compact);
+
+    if (chunks.length >= LIMITS.MAX_SYNC_ITEMS) {
+      return;
+    }
+
+    const metaObj = {
+      schemaVersion: SCHEMA_VERSION,
+      chunkCount: chunks.length,
+      globalEnabled: Boolean(globalEnabled),
+      updatedAt: Date.now(),
+    };
+    const toSet = { [STORAGE_KEYS.SYNC_META]: metaObj };
+    let totalBytes = utf8ByteLength(STORAGE_KEYS.SYNC_META) + utf8ByteLength(JSON.stringify(metaObj));
+
+    for (let idx = 0; idx < chunks.length; idx++) {
+      const key = `${STORAGE_KEYS.SYNC_CHUNK_PREFIX}${idx}`;
+      const chunkBytes = utf8ByteLength(key) + utf8ByteLength(JSON.stringify(chunks[idx]));
+      totalBytes += chunkBytes;
+      if (totalBytes > MAX_TOTAL_SYNC_UTF8_BYTES) {
+        // Exceeds Chrome's 100 KB total sync quota; keep local storage authoritative without partial sync writes
+        return;
+      }
+      toSet[key] = chunks[idx];
+    }
+
     const prevMetaWrap = await chrome.storage.sync.get([STORAGE_KEYS.SYNC_META]);
     const prevMeta = prevMetaWrap[STORAGE_KEYS.SYNC_META];
     const prevCount = prevMeta ? clampChunkCount(prevMeta.chunkCount) : 0;
-
-    const toSet = {
-      [STORAGE_KEYS.SYNC_META]: {
-        schemaVersion: SCHEMA_VERSION,
-        chunkCount: chunks.length,
-        globalEnabled: Boolean(globalEnabled),
-        updatedAt: Date.now(),
-      },
-    };
-    chunks.forEach((chunk, idx) => {
-      toSet[`${STORAGE_KEYS.SYNC_CHUNK_PREFIX}${idx}`] = chunk;
-    });
 
     await chrome.storage.sync.set(toSet);
 

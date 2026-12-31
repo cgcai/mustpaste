@@ -200,32 +200,43 @@ async function refresh() {
 btnOpenDashboard.addEventListener('click', openDashboard);
 btnManageAll.addEventListener('click', openDashboard);
 
+let siteActionBusy = false;
+
 btnSiteAction.addEventListener('click', async () => {
+  if (siteActionBusy) return;
+  siteActionBusy = true;
+  btnSiteAction.disabled = true;
   showPopupError('');
-  let res = null;
-  if (currentState.enabledMatchCount > 0) {
-    res = await sendRuntimeMessage({
-      type: MSG.DISABLE_FOR_TAB,
-      url: currentState.url,
-      remove: false,
-    });
-  } else if (currentState.matchingRules && currentState.matchingRules.length > 0) {
-    res = await sendRuntimeMessage({
-      type: MSG.ENABLE_MATCHING_FOR_TAB,
-      url: currentState.url,
-      tabId: currentState.tabId,
-    });
-  } else if (currentState.suggestedPattern) {
-    res = await sendRuntimeMessage({
-      type: MSG.ADD_RULE,
-      pattern: currentState.suggestedPattern,
-      tabId: currentState.tabId,
-    });
+  try {
+    let res = null;
+    if (currentState.enabledMatchCount > 0) {
+      res = await sendRuntimeMessage({
+        type: MSG.DISABLE_FOR_TAB,
+        tabId: currentState.tabId,
+        url: currentState.url,
+        remove: false,
+      });
+    } else if (currentState.matchingRules && currentState.matchingRules.length > 0) {
+      res = await sendRuntimeMessage({
+        type: MSG.ENABLE_MATCHING_FOR_TAB,
+        url: currentState.url,
+        tabId: currentState.tabId,
+      });
+    } else if (currentState.suggestedPattern) {
+      res = await sendRuntimeMessage({
+        type: MSG.ADD_RULE,
+        pattern: currentState.suggestedPattern,
+        tabId: currentState.tabId,
+      });
+    }
+    if (res && res.ok === false) {
+      showPopupError(res.error || 'Failed to update site rule.');
+    }
+    await refresh();
+  } finally {
+    siteActionBusy = false;
+    btnSiteAction.disabled = !currentState.suggestedPattern;
   }
-  if (res && res.ok === false) {
-    showPopupError(res.error || 'Failed to update site rule.');
-  }
-  await refresh();
 });
 
 toggleGlobal.addEventListener('change', async () => {

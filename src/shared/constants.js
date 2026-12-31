@@ -7,7 +7,6 @@ export const SCRIPT_IDS = Object.freeze({
 
 export const HANDSHAKE_EVENT = '__mp_ch_init__';
 export const HANDSHAKE_READY_EVENT = '__mp_ch_rdy__';
-export const HANDSHAKE_ATTR = 'data-mp-k';
 
 export const ALLOWED_TECHNIQUES = Object.freeze(
   new Set([

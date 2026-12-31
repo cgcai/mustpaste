@@ -1,5 +1,18 @@
 import { LIMITS } from './constants.js';
-import { urlMatchesPattern } from './patterns.js';
+import { parseUrlForMatching, parsedUrlMatchesPattern } from './patterns.js';
+
+function sanitizeCounter(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(n));
+}
+
+function sanitizeTimestamp(val, fallback = null) {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.trunc(n);
+}
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const CANONICAL_RULE_KEYS = new Set([
@@ -52,8 +65,8 @@ export function stripDangerousKeys(value, depth = 0) {
 export function pickCanonicalRuleFields(rawRule) {
   if (!rawRule || typeof rawRule !== 'object' || Array.isArray(rawRule)) return {};
   const picked = {};
-  for (const key of Object.keys(rawRule)) {
-    if (CANONICAL_RULE_KEYS.has(key)) {
+  for (const key of CANONICAL_RULE_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(rawRule, key)) {
       picked[key] = rawRule[key];
     }
   }
@@ -98,8 +111,8 @@ export function normalizeRuleRecord(rawRule) {
   }
 
   const now = Date.now();
-  const createdAt = Number(base.createdAt) || now;
-  const updatedAt = Number(base.updatedAt) || createdAt;
+  const createdAt = sanitizeTimestamp(base.createdAt, now);
+  const updatedAt = sanitizeTimestamp(base.updatedAt, createdAt);
   const id =
     typeof base.id === 'string' && base.id.trim()
       ? base.id.trim().slice(0, 128)
@@ -113,10 +126,10 @@ export function normalizeRuleRecord(rawRule) {
     note: typeof base.note === 'string' ? base.note.slice(0, LIMITS.MAX_NOTE_LENGTH) : '',
     createdAt,
     updatedAt,
-    neutralizedCount: Math.max(0, Number(base.neutralizedCount) || 0),
-    matchCount: Math.max(0, Number(base.matchCount) || 0),
-    lastMatchedAt: base.lastMatchedAt ? Number(base.lastMatchedAt) : null,
-    lastNeutralizedAt: base.lastNeutralizedAt ? Number(base.lastNeutralizedAt) : null,
+    neutralizedCount: sanitizeCounter(base.neutralizedCount),
+    matchCount: sanitizeCounter(base.matchCount),
+    lastMatchedAt: sanitizeTimestamp(base.lastMatchedAt, null),
+    lastNeutralizedAt: sanitizeTimestamp(base.lastNeutralizedAt, null),
   };
 }
 
@@ -140,14 +153,18 @@ export function didActiveRuleDefinitionsChange(oldRules, newRules) {
 }
 
 export function findMatchingRules(url, rules) {
-  if (!url || !Array.isArray(rules)) return [];
-  return rules.filter((r) => r && r.enabled && urlMatchesPattern(url, r.pattern));
+  if (!url || !Array.isArray(rules) || rules.length === 0) return [];
+  const parsed = parseUrlForMatching(url);
+  if (!parsed) return [];
+  return rules.filter((r) => r && r.enabled && parsedUrlMatchesPattern(parsed, r.pattern));
 }
 
 export function findAllMatchingRules(url, rules) {
-  if (!url || !Array.isArray(rules)) return [];
+  if (!url || !Array.isArray(rules) || rules.length === 0) return [];
+  const parsed = parseUrlForMatching(url);
+  if (!parsed) return [];
   return rules
-    .filter((r) => r && urlMatchesPattern(url, r.pattern))
+    .filter((r) => r && parsedUrlMatchesPattern(parsed, r.pattern))
     .map(normalizeRuleRecord)
     .sort((a, b) => {
       if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;

@@ -3,9 +3,12 @@ import { LIMITS } from './constants.js';
 const ALLOWED_SCHEMES = new Set(['*', 'http', 'https', 'file']);
 const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+const ALL_DIGITS_RE = /^\d+$/;
+const MAX_PATTERN_CACHE_ENTRIES = 4096;
+const compiledPatternCache = new Map();
 
 function isValidHostname(host) {
-  if (!host || /\s/.test(host)) return false;
+  if (!host || host.length > 253 || /\s/.test(host)) return false;
   if (host.includes('*')) return false;
   if (IPV4_RE.test(host)) {
     return host.split('.').every((oct) => {
@@ -14,7 +17,14 @@ function isValidHostname(host) {
     });
   }
   const labels = host.split('.');
-  return !labels.some((label) => !label || !HOST_LABEL_RE.test(label));
+  if (labels.some((label) => !label || label.length > 63 || !HOST_LABEL_RE.test(label))) {
+    return false;
+  }
+  // Reject malformed numeric-only multi-label pseudo-IPs (e.g. 1.2.3 or 1.2.3.4.5)
+  if (labels.length > 1 && ALL_DIGITS_RE.test(labels[labels.length - 1])) {
+    return false;
+  }
+  return true;
 }
 
 function isValidMatchHost(host) {
@@ -71,15 +81,9 @@ function kmpIndexOf(text, needle, start, end) {
   return -1;
 }
 
-/**
- * Strict worst-case O(N + M) wildcard glob matcher ('*' matches 0+ chars).
- * Uses KMP-backed literal-segment matching -> zero RegExp, zero backtracking,
- * immune to both exponential ReDoS and quadratic worst-case glob inputs.
- */
-export function globMatch(pattern, text) {
-  const segs = pattern.split('*');
+function globMatchSegments(segs, text) {
   if (segs.length === 1) {
-    return pattern === text;
+    return segs[0] === text;
   }
 
   const first = segs[0];
@@ -100,6 +104,104 @@ export function globMatch(pattern, text) {
   }
 
   return true;
+}
+
+/**
+ * Strict worst-case O(N + M) wildcard glob matcher ('*' matches 0+ chars).
+ * Uses KMP-backed literal-segment matching -> zero RegExp, zero backtracking,
+ * immune to both exponential ReDoS and quadratic worst-case glob inputs.
+ */
+export function globMatch(pattern, text) {
+  return globMatchSegments(pattern.split('*'), text);
+}
+
+function getCompiledPattern(pattern) {
+  if (typeof pattern !== 'string' || !pattern) return null;
+  const cached = compiledPatternCache.get(pattern);
+  if (cached !== undefined) return cached;
+
+  let compiled = null;
+  if (pattern === '<all_urls>') {
+    compiled = { allUrls: true };
+  } else {
+    const m = pattern.match(/^(\*|http|https|file):\/\/([^/]*)(\/.*)$/i);
+    if (m) {
+      const patScheme = m[1].toLowerCase();
+      const patHost = m[2].toLowerCase();
+      const patPath = m[3];
+      const isSubdomainWildcard = patHost.startsWith('*.');
+      compiled = {
+        allUrls: false,
+        scheme: patScheme,
+        host: patHost,
+        isWildcardHost: patHost === '*',
+        isSubdomainWildcard,
+        baseHost: isSubdomainWildcard ? patHost.slice(2) : '',
+        baseHostSuffix: isSubdomainWildcard ? '.' + patHost.slice(2) : '',
+        pathSegs: patPath.split('*'),
+      };
+    }
+  }
+
+  if (compiledPatternCache.size >= MAX_PATTERN_CACHE_ENTRIES) {
+    compiledPatternCache.clear();
+  }
+  compiledPatternCache.set(pattern, compiled);
+  return compiled;
+}
+
+/**
+ * Parses a URL string once for repeated matching against many rules.
+ */
+export function parseUrlForMatching(url) {
+  if (!url || typeof url !== 'string') return null;
+  try {
+    const parsed = new URL(url);
+    return {
+      scheme: parsed.protocol.slice(0, -1).toLowerCase(),
+      host: parsed.hostname.toLowerCase(),
+      fullPath: parsed.pathname + parsed.search,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+export function parsedUrlMatchesPattern(parsedUrl, pattern) {
+  if (!parsedUrl || !pattern) return false;
+  const compiled = getCompiledPattern(pattern);
+  if (!compiled) return false;
+
+  const urlScheme = parsedUrl.scheme;
+  if (compiled.allUrls) {
+    return (
+      urlScheme === 'http' ||
+      urlScheme === 'https' ||
+      urlScheme === 'file' ||
+      urlScheme === 'ftp'
+    );
+  }
+
+  if (compiled.scheme === '*') {
+    if (urlScheme !== 'http' && urlScheme !== 'https') return false;
+  } else if (compiled.scheme !== urlScheme) {
+    return false;
+  }
+
+  if (compiled.scheme !== 'file') {
+    const urlHost = parsedUrl.host;
+    if (compiled.isWildcardHost) {
+      // Matches any host
+    } else if (compiled.isSubdomainWildcard) {
+      if (urlHost !== compiled.baseHost && !urlHost.endsWith(compiled.baseHostSuffix)) {
+        return false;
+      }
+    } else if (urlHost !== compiled.host) {
+      return false;
+    }
+  }
+
+  return globMatchSegments(compiled.pathSegs, parsedUrl.fullPath);
 }
 
 export function normalizeRulePattern(rawInput) {
@@ -200,7 +302,9 @@ export function defaultRuleForUrl(url) {
   try {
     const parsed = new URL(url);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return `${parsed.protocol}//${parsed.hostname.toLowerCase()}/*`;
+      const host = parsed.hostname.toLowerCase();
+      if (!isValidHostname(host)) return null;
+      return `${parsed.protocol}//${host}/*`;
     }
     if (parsed.protocol === 'file:') {
       return 'file:///*';
@@ -213,48 +317,6 @@ export function defaultRuleForUrl(url) {
 
 export function urlMatchesPattern(url, pattern) {
   if (!url || !pattern) return false;
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch (_) {
-    return false;
-  }
-
-  const urlScheme = parsed.protocol.slice(0, -1).toLowerCase();
-  if (pattern === '<all_urls>') {
-    return (
-      urlScheme === 'http' ||
-      urlScheme === 'https' ||
-      urlScheme === 'file' ||
-      urlScheme === 'ftp'
-    );
-  }
-
-  const m = pattern.match(/^(\*|http|https|file):\/\/([^/]*)(\/.*)$/i);
-  if (!m) return false;
-
-  const patScheme = m[1].toLowerCase();
-  const patHost = m[2].toLowerCase();
-  const patPath = m[3];
-
-  if (patScheme === '*') {
-    if (urlScheme !== 'http' && urlScheme !== 'https') return false;
-  } else if (patScheme !== urlScheme) {
-    return false;
-  }
-
-  if (patScheme !== 'file') {
-    const urlHost = parsed.hostname.toLowerCase();
-    if (patHost === '*') {
-      // Matches any host
-    } else if (patHost.startsWith('*.')) {
-      const base = patHost.slice(2);
-      if (urlHost !== base && !urlHost.endsWith('.' + base)) return false;
-    } else if (urlHost !== patHost) {
-      return false;
-    }
-  }
-
-  const fullPath = parsed.pathname + parsed.search;
-  return globMatch(patPath, fullPath);
+  const parsed = parseUrlForMatching(url);
+  return parsed ? parsedUrlMatchesPattern(parsed, pattern) : false;
 }

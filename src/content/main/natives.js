@@ -23,6 +23,7 @@ export function captureNatives() {
   const setEventReturnValue = returnValueDesc && returnValueDesc.set ? uncurry(returnValueDesc.set) : null;
   const inputTypeDesc = getDesc(InputEvent.prototype, 'inputType');
   const rawGetInputEventType = inputTypeDesc && inputTypeDesc.get ? uncurry(inputTypeDesc.get) : null;
+  const rawGetInputData = uncurryGet(InputEvent.prototype, 'data');
   const rawGetClipboardData = uncurryGet(ClipboardEvent.prototype, 'clipboardData');
   const rawGetInputDataTransfer = uncurryGet(InputEvent.prototype, 'dataTransfer');
 
@@ -33,6 +34,7 @@ export function captureNatives() {
   const rawGetMetaKey = uncurryGet(KeyboardEvent.prototype, 'metaKey');
   const rawGetAltKey = uncurryGet(KeyboardEvent.prototype, 'altKey');
   const rawGetShiftKey = uncurryGet(KeyboardEvent.prototype, 'shiftKey');
+  const rawGetRepeat = uncurryGet(KeyboardEvent.prototype, 'repeat');
   const rawGetKeyCode = uncurryGet(KeyboardEvent.prototype, 'keyCode');
   const rawGetWhich = uncurryGet(UIEvent.prototype, 'which');
 
@@ -50,6 +52,7 @@ export function captureNatives() {
   const rawGetTabIndex = uncurryGet(HTMLElement.prototype, 'tabIndex');
   const rawGetIsContentEditable = uncurryGet(HTMLElement.prototype, 'isContentEditable');
   const focus = uncurry(HTMLElement.prototype.focus);
+  const rawGetNodeType = uncurryGet(Node.prototype, 'nodeType');
   const rawGetIsConnected = uncurryGet(Node.prototype, 'isConnected');
   const rawGetTextContent = uncurryGet(Node.prototype, 'textContent');
   const containsNode = uncurry(Node.prototype.contains);
@@ -61,6 +64,8 @@ export function captureNatives() {
   const getDocSelection = uncurry(Document.prototype.getSelection);
   const rawGetSelectionAnchorNode =
     typeof Selection !== 'undefined' ? uncurryGet(Selection.prototype, 'anchorNode') : null;
+  const selectionToString =
+    typeof Selection !== 'undefined' ? uncurry(Selection.prototype.toString) : null;
   const rawGetSrActiveElement = uncurryGet(ShadowRoot.prototype, 'activeElement');
   const execCommand = uncurry(Document.prototype.execCommand);
 
@@ -103,11 +108,22 @@ export function captureNatives() {
     if (wg) mapSet(winOnGetters, t, wg);
   }
 
-  // Brand-checked type guards (ZERO instanceof!)
-  function isHTMLInputElement(el) {
-    if (!el || typeof el !== 'object' || !inputValueGet) return false;
+  // Zero-throw fast-path WebIDL brand-checked type guards (ZERO instanceof, ZERO value copies)
+  function getNodeType(node) {
+    if (!node || typeof node !== 'object' || node === window || !rawGetNodeType) return 0;
     try {
-      inputValueGet(el);
+      return rawGetNodeType(node);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function isHTMLInputElement(el) {
+    if (getNodeType(el) !== 1 || !rawGetTagName || !inputReadOnlyGet) return false;
+    try {
+      const tag = rawGetTagName(el);
+      if (tag !== 'INPUT' && tag !== 'input') return false;
+      inputReadOnlyGet(el);
       return true;
     } catch (_) {
       return false;
@@ -115,9 +131,11 @@ export function captureNatives() {
   }
 
   function isHTMLTextAreaElement(el) {
-    if (!el || typeof el !== 'object' || !textAreaValueGet) return false;
+    if (getNodeType(el) !== 1 || !rawGetTagName || !textAreaReadOnlyGet) return false;
     try {
-      textAreaValueGet(el);
+      const tag = rawGetTagName(el);
+      if (tag !== 'TEXTAREA' && tag !== 'textarea') return false;
+      textAreaReadOnlyGet(el);
       return true;
     } catch (_) {
       return false;
@@ -125,7 +143,7 @@ export function captureNatives() {
   }
 
   function isHTMLElement(el) {
-    if (!el || typeof el !== 'object' || !rawGetIsContentEditable) return false;
+    if (getNodeType(el) !== 1 || !rawGetIsContentEditable) return false;
     try {
       rawGetIsContentEditable(el);
       return true;
@@ -135,17 +153,11 @@ export function captureNatives() {
   }
 
   function isElement(el) {
-    if (!el || typeof el !== 'object' || !rawGetTagName) return false;
-    try {
-      rawGetTagName(el);
-      return true;
-    } catch (_) {
-      return false;
-    }
+    return getNodeType(el) === 1;
   }
 
   function isShadowRoot(el) {
-    if (!el || typeof el !== 'object' || !rawGetSrActiveElement) return false;
+    if (getNodeType(el) !== 11 || !rawGetSrActiveElement) return false;
     try {
       rawGetSrActiveElement(el);
       return true;
@@ -155,7 +167,7 @@ export function captureNatives() {
   }
 
   function isDocument(el) {
-    if (!el || typeof el !== 'object' || !rawGetDocActiveElement) return false;
+    if (getNodeType(el) !== 9 || !rawGetDocActiveElement) return false;
     try {
       rawGetDocActiveElement(el);
       return true;
@@ -218,6 +230,23 @@ export function captureNatives() {
       return Boolean(rawGetShiftKey && rawGetShiftKey(e));
     } catch (_) {
       return false;
+    }
+  }
+
+  function getRepeat(e) {
+    try {
+      return Boolean(rawGetRepeat && rawGetRepeat(e));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getInputData(e) {
+    if (!e || typeof e !== 'object' || !rawGetInputData) return null;
+    try {
+      return rawGetInputData(e);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -418,6 +447,15 @@ export function captureNatives() {
     }
   }
 
+  function getSelectionText(doc) {
+    try {
+      const sel = getDocSelection ? getDocSelection(doc || document) : null;
+      return sel && selectionToString ? String(selectionToString(sel) || '') : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   function getRealInputType(e) {
     if (!e || typeof e !== 'object' || !rawGetInputEventType) return '';
     try {
@@ -520,12 +558,15 @@ export function captureNatives() {
     getEventReturnValue,
     setEventReturnValue,
     inputTypeDesc,
+    rawGetInputEventType,
+    getInputData,
     getKey,
     getCode,
     getCtrlKey,
     getMetaKey,
     getAltKey,
     getShiftKey,
+    getRepeat,
     getKeyCode,
     getWhich,
     attachShadow,
@@ -561,6 +602,7 @@ export function captureNatives() {
     getDocReadyState,
     getActiveElement,
     getSelectionAnchorNode,
+    getSelectionText,
     getRealInputType,
     readClipboardText,
     clipboardHasHtml,

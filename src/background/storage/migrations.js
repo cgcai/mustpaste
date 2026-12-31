@@ -47,6 +47,8 @@ function upgradeAndDedupeRules(rawList) {
         ...existing,
         enabled: existing.enabled || normalized.enabled,
         note: existing.note || normalized.note,
+        createdAt: Math.min(existing.createdAt, normalized.createdAt),
+        updatedAt: Math.max(existing.updatedAt, normalized.updatedAt),
         neutralizedCount: Math.max(existing.neutralizedCount, normalized.neutralizedCount),
         matchCount: Math.max(existing.matchCount, normalized.matchCount),
         lastMatchedAt:
@@ -65,14 +67,38 @@ function upgradeAndDedupeRules(rawList) {
 
 /**
  * Monotonic, non-destructive storage migration pipeline.
+ * - Hot-path fast return on normal MV3 service worker wake-ups (skips backup & sync I/O)
  * - Never wipes existing rules on update
  * - Saves rolling pre-migration snapshots under `storageBackups`
  * - Automatically rehydrates rules from `chrome.storage.sync` when local storage is empty/wiped
  */
 export async function runStorageMigrations(reason = 'startup') {
-  const raw = await chrome.storage.local.get(null);
-  const currentVersion = Number(raw[STORAGE_KEYS.SCHEMA_VERSION]) || 0;
   const manifestVersion = getManifestVersion();
+  const header = await chrome.storage.local.get([
+    STORAGE_KEYS.SCHEMA_VERSION,
+    STORAGE_KEYS.GLOBAL_ENABLED,
+    STORAGE_KEYS.RULES,
+    STORAGE_KEYS.LAST_EXT_VERSION,
+  ]);
+  const currentVersion = Number(header[STORAGE_KEYS.SCHEMA_VERSION]) || 0;
+
+  // Hot-path fast return for normal service worker wake-ups on up-to-date storage
+  if (
+    reason === 'startup' &&
+    currentVersion >= SCHEMA_VERSION &&
+    header[STORAGE_KEYS.LAST_EXT_VERSION] === manifestVersion &&
+    header[STORAGE_KEYS.GLOBAL_ENABLED] !== undefined &&
+    Array.isArray(header[STORAGE_KEYS.RULES])
+  ) {
+    return {
+      schemaVersion: currentVersion,
+      globalEnabled: Boolean(header[STORAGE_KEYS.GLOBAL_ENABLED]),
+      rules: header[STORAGE_KEYS.RULES].map(normalizeRuleRecord),
+      rehydratedFromSync: false,
+    };
+  }
+
+  const raw = await chrome.storage.local.get(null);
 
   let globalEnabled =
     raw[STORAGE_KEYS.GLOBAL_ENABLED] !== undefined
@@ -125,7 +151,7 @@ export async function runStorageMigrations(reason = 'startup') {
 
   const needsWrite =
     currentVersion < SCHEMA_VERSION ||
-    raw[STORAGE_KEYS.RULES] === undefined ||
+    !Array.isArray(raw[STORAGE_KEYS.RULES]) ||
     raw[STORAGE_KEYS.GLOBAL_ENABLED] === undefined ||
     raw[STORAGE_KEYS.LAST_EXT_VERSION] !== manifestVersion ||
     rehydratedFromSync;

@@ -32,10 +32,15 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   const globalChanged = Boolean(changes[STORAGE_KEYS.GLOBAL_ENABLED]);
   const rulesChange = changes[STORAGE_KEYS.RULES];
-  if (globalChanged || rulesChange) {
-    // Always invalidate in-memory cache so direct external storage writes remain coherent
-    rulesStore.invalidateCache();
+  if (!globalChanged && !rulesChange) return;
+
+  // Keep in-memory cache hot and avoid duplicate sync/refresh for our own internal writes;
+  // any direct external write invalidates cache and re-syncs immediately.
+  if (rulesStore.matchesCachedState(changes)) {
+    return;
   }
+
+  rulesStore.invalidateCache();
   const defsChanged =
     Boolean(rulesChange) &&
     didActiveRuleDefinitionsChange(rulesChange.oldValue, rulesChange.newValue);

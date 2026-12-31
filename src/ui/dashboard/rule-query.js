@@ -1,4 +1,4 @@
-import { urlMatchesPattern } from '../../shared/patterns.js';
+import { parseUrlForMatching, parsedUrlMatchesPattern } from '../../shared/patterns.js';
 import { getLastUsedTimestamp, getRuleUsageStatus } from '../../shared/rule-model.js';
 
 export function filterAndSortRules(rules, { search = '', status = 'all', usage = 'all', sortBy = 'neutralized_desc' }) {
@@ -54,7 +54,8 @@ export function evaluateUrlCollisions(rules, rawUrl) {
   }
 
   const testUrl = /^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  const matched = rules.filter((r) => urlMatchesPattern(testUrl, r.pattern));
+  const parsed = parseUrlForMatching(testUrl);
+  const matched = parsed ? rules.filter((r) => parsedUrlMatchesPattern(parsed, r.pattern)) : [];
   const enabledMatched = matched.filter((r) => r.enabled);
 
   return {
