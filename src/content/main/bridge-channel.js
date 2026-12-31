@@ -24,11 +24,20 @@ function isHex32(s, natives) {
  * Order-independent: works whether MAIN or ISOLATED executes first.
  * Immune to Function.prototype.call, RegExp.prototype, and DOM clobbering.
  */
-export function createBridgeChannel(natives, state) {
+export function createBridgeChannel(natives, state, guardState, onDisabled) {
   let channelNonce = null;
   let dynamicCloseTimer = null;
+  let onEnableListener = null;
+  let onDisableListener = null;
+
+  const attachChannelListeners = () => {
+    if (!channelNonce || !onEnableListener || !onDisableListener) return;
+    natives.addEventListener(window, `mp_${channelNonce}_on`, onEnableListener, true);
+    natives.addEventListener(window, `mp_${channelNonce}_off`, onDisableListener, true);
+  };
 
   const closeHandshakeWindow = () => {
+    guardState.handshakeOpen = false;
     natives.removeEventListener(window, HANDSHAKE_EVENT, onHandshake, true);
     if (dynamicCloseTimer !== null) {
       natives.clearTimeout(dynamicCloseTimer);
@@ -47,31 +56,29 @@ export function createBridgeChannel(natives, state) {
     natives.preventDefault(e);
     closeHandshakeWindow();
 
-    natives.addEventListener(
-      window,
-      `mp_${channelNonce}_on`,
-      (ev) => {
-        natives.stopImmediatePropagation(ev);
-        state.enabled = true;
-      },
-      true
-    );
-
-    natives.addEventListener(
-      window,
-      `mp_${channelNonce}_off`,
-      (ev) => {
-        natives.stopImmediatePropagation(ev);
-        state.enabled = false;
-      },
-      true
-    );
+    onEnableListener = (ev) => {
+      natives.stopImmediatePropagation(ev);
+      state.enabled = true;
+    };
+    onDisableListener = (ev) => {
+      natives.stopImmediatePropagation(ev);
+      state.enabled = false;
+      if (typeof onDisabled === 'function') {
+        try {
+          onDisabled();
+        } catch (_) {}
+      }
+    };
+    attachChannelListeners();
   };
 
   natives.addEventListener(window, HANDSHAKE_EVENT, onHandshake, true);
 
-  // Close the handshake window once DOMContentLoaded fires (or shortly after dynamic injection)
-  if (natives.getDocReadyState(document) === 'loading') {
+  // Close the handshake window once DOMContentLoaded fires (or shortly after dynamic injection).
+  // SEC-04 Fix: ONLY emit HANDSHAKE_READY_EVENT during document_start ('loading'), never during
+  // live-tab dynamic injection where already-running page JS could listen and hijack the nonce.
+  const startedDuringLoading = natives.getDocReadyState(document) === 'loading';
+  if (startedDuringLoading) {
     natives.addEventListener(
       document,
       'DOMContentLoaded',
@@ -80,18 +87,16 @@ export function createBridgeChannel(natives, state) {
       },
       { once: true, capture: true }
     );
+    try {
+      natives.dispatchEvent(window, new natives.EventCtor(HANDSHAKE_READY_EVENT));
+    } catch (_) {
+      // Ignore in restricted frames
+    }
   } else {
     dynamicCloseTimer = natives.setTimeout(() => {
       dynamicCloseTimer = null;
       if (!channelNonce) closeHandshakeWindow();
     }, DYNAMIC_HANDSHAKE_TIMEOUT_MS);
-  }
-
-  // If ISOLATED ran before MAIN, notify it synchronously that MAIN is ready for the nonce
-  try {
-    natives.dispatchEvent(window, new natives.EventCtor(HANDSHAKE_READY_EVENT));
-  } catch (_) {
-    // Ignore in restricted frames
   }
 
   function reportUnblocked(technique) {
@@ -104,5 +109,8 @@ export function createBridgeChannel(natives, state) {
     }
   }
 
-  return { reportUnblocked };
+  return {
+    reportUnblocked,
+    reattachBridgeListeners: attachChannelListeners,
+  };
 }

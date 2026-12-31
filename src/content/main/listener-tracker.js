@@ -1,6 +1,7 @@
 const TRACKED_EVENTS = new Set([
   'paste',
   'beforeinput',
+  'textInput',
   'keydown',
   'keypress',
   'keyup',

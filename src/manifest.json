@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MustPaste",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "description": "Opt-in form paste protection — prevents websites matching your rules from blocking paste (Ctrl+V, Cmd+V, Shift+Insert, right-click Paste).",
   "content_security_policy": {
     "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';"

@@ -1,6 +1,6 @@
 import { ALLOWED_TECHNIQUES, MAX_EVENTS_PER_TAB, STORAGE_KEYS } from '../../shared/constants.js';
 import { sanitizeTag } from '../../shared/sanitize.js';
-import { originFromUrl } from '../../shared/url-utils.js';
+import { originFromUrl, sanitizeUrlForStorage } from '../../shared/url-utils.js';
 
 export function createTabStatsStore() {
   // Serialize all session-storage read-modify-write mutations to prevent lost counts or tab resurrection
@@ -27,17 +27,17 @@ export function createTabStatsStore() {
   }
 
   async function getTabState(tabId) {
-    if (typeof tabId !== 'number' || tabId < 0) return null;
+    if (!Number.isInteger(tabId) || tabId < 0) return null;
     const all = await getAllStatesSnapshot();
     return all[String(tabId)] || null;
   }
 
   function resetTabState(tabId, { url, origin } = {}) {
-    if (typeof tabId !== 'number' || tabId < 0) return Promise.resolve();
+    if (!Number.isInteger(tabId) || tabId < 0) return Promise.resolve();
     return enqueue(async () => {
       const all = await getAllTabStates();
       const prev = all[String(tabId)] || {};
-      const nextUrl = url !== undefined ? url : prev.url || '';
+      const nextUrl = url !== undefined ? sanitizeUrlForStorage(url) : prev.url || '';
       all[String(tabId)] = {
         url: nextUrl,
         origin: origin !== undefined ? origin : originFromUrl(nextUrl) || prev.origin || '',
@@ -48,14 +48,39 @@ export function createTabStatsStore() {
     });
   }
 
-  function recordTabEvent(tabId, { url, frameOrigin, technique, tag }) {
-    if (typeof tabId !== 'number' || tabId < 0) return Promise.resolve();
+  function clearIfOriginChanged(tabId, newRawUrl) {
+    if (!Number.isInteger(tabId) || tabId < 0) return Promise.resolve(false);
     return enqueue(async () => {
       const all = await getAllTabStates();
       const key = String(tabId);
+      const prev = all[key];
+      if (!prev) return false;
+      const nextOrigin = originFromUrl(newRawUrl);
+      if (prev.origin !== nextOrigin) {
+        delete all[key];
+        await setAllTabStates(all);
+        return true;
+      }
+      const cleanUrl = sanitizeUrlForStorage(newRawUrl);
+      if (cleanUrl && prev.url !== cleanUrl) {
+        prev.url = cleanUrl;
+        all[key] = prev;
+        await setAllTabStates(all);
+      }
+      return false;
+    });
+  }
+
+  function recordTabEvent(tabId, { url, frameOrigin, technique, tag }) {
+    if (!Number.isInteger(tabId) || tabId < 0) return Promise.resolve();
+    return enqueue(async () => {
+      const all = await getAllTabStates();
+      const key = String(tabId);
+      const cleanUrl = sanitizeUrlForStorage(url || '');
+      const cleanFrameOrigin = originFromUrl(frameOrigin || '') || originFromUrl(url || '');
       const cur = all[key] || {
-        url: url || '',
-        origin: originFromUrl(url) || frameOrigin || '',
+        url: cleanUrl,
+        origin: originFromUrl(cleanUrl) || cleanFrameOrigin || '',
         count: 0,
         events: [],
       };
@@ -66,6 +91,7 @@ export function createTabStatsStore() {
         {
           technique: safeTechnique,
           tag: sanitizeTag(tag),
+          frameOrigin: cleanFrameOrigin,
           ts: Date.now(),
         },
         ...(Array.isArray(cur.events) ? cur.events : []),
@@ -76,7 +102,7 @@ export function createTabStatsStore() {
   }
 
   function deleteTabState(tabId) {
-    if (typeof tabId !== 'number' || tabId < 0) return Promise.resolve();
+    if (!Number.isInteger(tabId) || tabId < 0) return Promise.resolve();
     return enqueue(async () => {
       const all = await getAllTabStates();
       if (all[String(tabId)]) {
@@ -87,7 +113,7 @@ export function createTabStatsStore() {
   }
 
   async function getTabUrl(tabId) {
-    if (typeof tabId === 'number' && tabId >= 0) {
+    if (Number.isInteger(tabId) && tabId >= 0) {
       try {
         const tab = await chrome.tabs.get(tabId);
         if (tab && tab.url) return tab.url;
@@ -102,6 +128,7 @@ export function createTabStatsStore() {
     getAllTabStates: getAllStatesSnapshot,
     getTabState,
     resetTabState,
+    clearIfOriginChanged,
     recordTabEvent,
     deleteTabState,
     getTabUrl,

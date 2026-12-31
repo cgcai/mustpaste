@@ -2,9 +2,21 @@
 
 All notable changes to MustPaste are documented in this file.
 
-## [Unreleased]
+## [1.4.0]
 
-### Security & Reliability
+### Adversarial Paste-Blocking Countermeasures (29 New Traps `A01`–`A29`)
+- Extended modifier-key and right-click (`pointerdown`/`mousedown` button 2) sabotage recovery to snapshot and restore decoy focus redirects (both buttons and hidden inputs), `<fieldset disabled>` ancestors, `inert` ancestors, `maxLength` clamping, `input.type` flips, inline `display: none` / `visibility: hidden` hiding, `contentEditable = "false"`, and `-webkit-user-modify: read-only`.
+- Added scoped clipboard-wipe protection guarding `Clipboard.prototype.writeText`/`write` and `Document.prototype.execCommand('copy'/'cut')` during modifier holds, gesture-driven editable focus, right-click, and active paste windows without interfering with `Ctrl+C`/`Ctrl+X` or Copy buttons.
+- Added capture-phase and prototype guards for legacy Blink `textInput` (`TextEvent`) paste cancellation, modifier-release `keyup` value clearers, consistent single-code-point `InputEvent.prototype.data` on trusted paste events, non-bubbling `'Unidentified'` key events for `keydown`-gated password inputs, and `Document.prototype.open` listener reattachment for dynamically written `about:blank` iframes.
+- Upgraded `reversion-fallback.js` with multi-stage delayed checks (`0 / 60 / 105 / 180 / 320 ms`), post-run paced replay for debounced (`150ms`) and multi-`requestAnimationFrame` validators, adaptive per-character cadence backoff (`20 / 40 / 80 ms`) with `contenteditable` caret restoration, 1-char truncation & whitespace-sentinel & `form.reset()` (`defaultValue`) recovery, Shadow DOM `contenteditable` selection resolution, and `contenteditable` cooldown recovery.
+
+### Banking & Cross-Origin Security Hardening (`SEC-01`–`SEC-12`)
+- Restricted `chrome.storage.local`, `chrome.storage.sync`, and `chrome.storage.session` to `TRUSTED_CONTEXTS` only, removing all renderer `chrome.storage` access from `content/bridge` and replacing `storage.onChanged` polling with `{ type: 'REFRESH_CONFIG' }` background push notifications.
+- Enforced zero-footprint bailout (zero prototype patches, disabled extension CSS) and strict `senderOrigin === 'null'` rejection across opaque sandboxed `http(s):`, `blob:`, `CSP: sandbox`, and `data:` frames, and restricted `about:` `tabUrl` fallback strictly to top frames (`frameId === 0`).
+- Added `stripUrlCredentialsAndFragment()` on IPC URLs and `sanitizeUrlForStorage()` (`origin + pathname` only; `'file:///'` for local files) before session storage or Popup display, plus `clearIfOriginChanged()` on `chrome.tabs.onUpdated` to wipe stale cross-origin tab telemetry on navigation to unmatched sites.
+- Hardened live-tab dynamic injection against `__mp_ch_rdy__` nonce hijacking, passive `__mp_ch_init__` `InputEvent.data` sniffing, and `stop[Immediate]Propagation` / `preventDefault` / `returnValue` handshake DoS.
+- Extended secret-field confidentiality beyond `type="password"` to `-webkit-text-security` masked PIN/SSN fields and password/CVV `autocomplete` fields, latching sensitivity at `paste` capture time to defeat `type="text"` downgrade attacks, and cancelling pending/active fallbacks on outside pointer clicks, `pagehide`, or live disable.
+- Added cross-origin navigation TOCTOU checks in `ENABLE_MATCHING_FOR_TAB` / `DISABLE_FOR_TAB`, rejected `*.IPv4` and non-canonical leading-zero IPv4 host patterns, enforced WebIDL receiver brand checks & gesture gating on clipboard/execCommand guards, capped/sanitized `chrome.storage.sync` rehydration, and excluded `[contenteditable="false"]` from `user-select` CSS overrides.
 - Replaced DOM-attribute (`data-mp-k`) `MAIN` ↔ `ISOLATED` handshake with a zero-DOM-attribute `InputEvent.data` + `preventDefault()` synchronous ACK handshake, eliminating `MutationObserver` `attributeOldValue` nonce exposure during dynamic injection and removing DOM clobbering surface.
 - Fixed handshake/config race in `content/bridge` so authoritative `enabled = false` config arriving before `MAIN` finishes initializing is replayed immediately once the handshake completes.
 - Hardened `telemetry-service.js` to verify `globalEnabled` and rule match status before recording tab events or updating badges.

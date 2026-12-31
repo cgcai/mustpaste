@@ -1,4 +1,4 @@
-import { MAX_BACKUPS, SCHEMA_VERSION, STORAGE_KEYS } from '../../shared/constants.js';
+import { LIMITS, MAX_BACKUPS, SCHEMA_VERSION, STORAGE_KEYS } from '../../shared/constants.js';
 import { normalizeRulePattern } from '../../shared/patterns.js';
 import { normalizeRuleRecord } from '../../shared/rule-model.js';
 import { readRulesFromSync, writeRulesToSync } from './sync-mirror.js';
@@ -57,6 +57,7 @@ function upgradeAndDedupeRules(rawList) {
           Math.max(existing.lastNeutralizedAt || 0, normalized.lastNeutralizedAt || 0) || null,
       });
     } else {
+      if (byPattern.size >= LIMITS.MAX_RULES) continue;
       seenIds.add(normalized.id);
       byPattern.set(normalized.pattern, normalized);
     }

@@ -7,7 +7,17 @@ import { capturePrimitives } from './primitives.js';
  */
 export function captureNatives() {
   const p = capturePrimitives();
-  const { uncurry, getDesc, uncurryGet, uncurrySet, mapSet, mapGet, strToLowerCase } = p;
+  const {
+    uncurry,
+    getDesc,
+    uncurryGet,
+    uncurrySet,
+    mapSet,
+    mapGet,
+    strToLowerCase,
+    strIncludes,
+    getComputedStyle,
+  } = p;
 
   // EventTarget & Event
   const addEventListener = uncurry(EventTarget.prototype.addEventListener);
@@ -23,7 +33,8 @@ export function captureNatives() {
   const setEventReturnValue = returnValueDesc && returnValueDesc.set ? uncurry(returnValueDesc.set) : null;
   const inputTypeDesc = getDesc(InputEvent.prototype, 'inputType');
   const rawGetInputEventType = inputTypeDesc && inputTypeDesc.get ? uncurry(inputTypeDesc.get) : null;
-  const rawGetInputData = uncurryGet(InputEvent.prototype, 'data');
+  const inputDataDesc = getDesc(InputEvent.prototype, 'data');
+  const rawGetInputData = inputDataDesc && inputDataDesc.get ? uncurry(inputDataDesc.get) : null;
   const rawGetClipboardData = uncurryGet(ClipboardEvent.prototype, 'clipboardData');
   const rawGetInputDataTransfer = uncurryGet(InputEvent.prototype, 'dataTransfer');
 
@@ -37,23 +48,47 @@ export function captureNatives() {
   const rawGetRepeat = uncurryGet(KeyboardEvent.prototype, 'repeat');
   const rawGetKeyCode = uncurryGet(KeyboardEvent.prototype, 'keyCode');
   const rawGetWhich = uncurryGet(UIEvent.prototype, 'which');
+  const rawGetMouseButton =
+    typeof MouseEvent !== 'undefined' ? uncurryGet(MouseEvent.prototype, 'button') : null;
 
-  // DataTransfer
+  // DataTransfer & Clipboard
   const getDataTransferTypes = uncurryGet(DataTransfer.prototype, 'types');
   const getData = uncurry(DataTransfer.prototype.getData);
+  const clipboardWriteText =
+    typeof Clipboard !== 'undefined' ? uncurry(Clipboard.prototype.writeText) : null;
+  const clipboardWrite =
+    typeof Clipboard !== 'undefined' ? uncurry(Clipboard.prototype.write) : null;
 
-  // Element, HTMLElement, Node, Document, ShadowRoot, Selection
+  // Element, HTMLElement, Node, Document, ShadowRoot, Selection, CSSStyleDeclaration
   const attachShadow = uncurry(Element.prototype.attachShadow);
   const rawGetShadowRoot = uncurryGet(Element.prototype, 'shadowRoot');
   const getAttribute = uncurry(Element.prototype.getAttribute);
+  const setAttribute = uncurry(Element.prototype.setAttribute);
   const hasAttribute = uncurry(Element.prototype.hasAttribute);
   const removeAttribute = uncurry(Element.prototype.removeAttribute);
   const rawGetTagName = uncurryGet(Element.prototype, 'tagName');
   const rawGetTabIndex = uncurryGet(HTMLElement.prototype, 'tabIndex');
   const rawGetIsContentEditable = uncurryGet(HTMLElement.prototype, 'isContentEditable');
+  const htmlInertGet = uncurryGet(HTMLElement.prototype, 'inert');
+  const htmlInertSet = uncurrySet(HTMLElement.prototype, 'inert');
+  const rawGetStyle = uncurryGet(HTMLElement.prototype, 'style');
+  const styleGetPropertyValue =
+    typeof CSSStyleDeclaration !== 'undefined'
+      ? uncurry(CSSStyleDeclaration.prototype.getPropertyValue)
+      : null;
+  const styleSetProperty =
+    typeof CSSStyleDeclaration !== 'undefined'
+      ? uncurry(CSSStyleDeclaration.prototype.setProperty)
+      : null;
+  const styleRemoveProperty =
+    typeof CSSStyleDeclaration !== 'undefined'
+      ? uncurry(CSSStyleDeclaration.prototype.removeProperty)
+      : null;
   const focus = uncurry(HTMLElement.prototype.focus);
   const rawGetNodeType = uncurryGet(Node.prototype, 'nodeType');
   const rawGetIsConnected = uncurryGet(Node.prototype, 'isConnected');
+  const rawGetParentNode = uncurryGet(Node.prototype, 'parentNode');
+  const rawGetRootNode = uncurry(Node.prototype.getRootNode);
   const rawGetTextContent = uncurryGet(Node.prototype, 'textContent');
   const containsNode = uncurry(Node.prototype.contains);
   const rawGetDocElement = uncurryGet(Document.prototype, 'documentElement');
@@ -62,18 +97,29 @@ export function captureNatives() {
   const rawGetDocReadyState = uncurryGet(Document.prototype, 'readyState');
   const rawGetDocActiveElement = uncurryGet(Document.prototype, 'activeElement');
   const getDocSelection = uncurry(Document.prototype.getSelection);
+  const getSrSelection =
+    typeof ShadowRoot !== 'undefined' && typeof ShadowRoot.prototype.getSelection === 'function'
+      ? uncurry(ShadowRoot.prototype.getSelection)
+      : null;
   const rawGetSelectionAnchorNode =
     typeof Selection !== 'undefined' ? uncurryGet(Selection.prototype, 'anchorNode') : null;
   const selectionToString =
     typeof Selection !== 'undefined' ? uncurry(Selection.prototype.toString) : null;
+  const selectionSelectAllChildren =
+    typeof Selection !== 'undefined' ? uncurry(Selection.prototype.selectAllChildren) : null;
+  const selectionCollapseToEnd =
+    typeof Selection !== 'undefined' ? uncurry(Selection.prototype.collapseToEnd) : null;
   const rawGetSrActiveElement = uncurryGet(ShadowRoot.prototype, 'activeElement');
   const execCommand = uncurry(Document.prototype.execCommand);
+  const docOpen = uncurry(Document.prototype.open);
 
   // Input & TextArea descriptors
   const inputValueGet = uncurryGet(HTMLInputElement.prototype, 'value');
   const inputValueSet = uncurrySet(HTMLInputElement.prototype, 'value');
+  const inputDefaultValueGet = uncurryGet(HTMLInputElement.prototype, 'defaultValue');
   const textAreaValueGet = uncurryGet(HTMLTextAreaElement.prototype, 'value');
   const textAreaValueSet = uncurrySet(HTMLTextAreaElement.prototype, 'value');
+  const textAreaDefaultValueGet = uncurryGet(HTMLTextAreaElement.prototype, 'defaultValue');
   const inputReadOnlyGet = uncurryGet(HTMLInputElement.prototype, 'readOnly');
   const inputReadOnlySet = uncurrySet(HTMLInputElement.prototype, 'readOnly');
   const textAreaReadOnlyGet = uncurryGet(HTMLTextAreaElement.prototype, 'readOnly');
@@ -83,8 +129,19 @@ export function captureNatives() {
   const textAreaDisabledGet = uncurryGet(HTMLTextAreaElement.prototype, 'disabled');
   const textAreaDisabledSet = uncurrySet(HTMLTextAreaElement.prototype, 'disabled');
   const inputTypePropGet = uncurryGet(HTMLInputElement.prototype, 'type');
+  const inputTypePropSet = uncurrySet(HTMLInputElement.prototype, 'type');
   const inputMaxLengthGet = uncurryGet(HTMLInputElement.prototype, 'maxLength');
+  const inputMaxLengthSet = uncurrySet(HTMLInputElement.prototype, 'maxLength');
   const textAreaMaxLengthGet = uncurryGet(HTMLTextAreaElement.prototype, 'maxLength');
+  const textAreaMaxLengthSet = uncurrySet(HTMLTextAreaElement.prototype, 'maxLength');
+  const fieldsetDisabledGet =
+    typeof HTMLFieldSetElement !== 'undefined'
+      ? uncurryGet(HTMLFieldSetElement.prototype, 'disabled')
+      : null;
+  const fieldsetDisabledSet =
+    typeof HTMLFieldSetElement !== 'undefined'
+      ? uncurrySet(HTMLFieldSetElement.prototype, 'disabled')
+      : null;
   const inputSelStartGet = uncurryGet(HTMLInputElement.prototype, 'selectionStart');
   const inputSelEndGet = uncurryGet(HTMLInputElement.prototype, 'selectionEnd');
   const inputSetSelRange = uncurry(HTMLInputElement.prototype.setSelectionRange);
@@ -136,6 +193,18 @@ export function captureNatives() {
       const tag = rawGetTagName(el);
       if (tag !== 'TEXTAREA' && tag !== 'textarea') return false;
       textAreaReadOnlyGet(el);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isHTMLFieldSetElement(el) {
+    if (getNodeType(el) !== 1 || !rawGetTagName || !fieldsetDisabledGet) return false;
+    try {
+      const tag = rawGetTagName(el);
+      if (tag !== 'FIELDSET' && tag !== 'fieldset') return false;
+      fieldsetDisabledGet(el);
       return true;
     } catch (_) {
       return false;
@@ -266,9 +335,27 @@ export function captureNatives() {
     }
   }
 
+  function getMouseButton(e) {
+    try {
+      return rawGetMouseButton ? rawGetMouseButton(e) : -1;
+    } catch (_) {
+      return -1;
+    }
+  }
+
   function getNativeValue(el) {
     if (isHTMLInputElement(el)) return inputValueGet(el);
     if (isHTMLTextAreaElement(el)) return textAreaValueGet(el);
+    return '';
+  }
+
+  function getDefaultValue(el) {
+    try {
+      if (isHTMLInputElement(el) && inputDefaultValueGet) return String(inputDefaultValueGet(el) || '');
+      if (isHTMLTextAreaElement(el) && textAreaDefaultValueGet) {
+        return String(textAreaDefaultValueGet(el) || '');
+      }
+    } catch (_) {}
     return '';
   }
 
@@ -329,6 +416,53 @@ export function captureNatives() {
     return 'text';
   }
 
+  function isTextSecurityMask(val) {
+    return val === 'disc' || val === 'circle' || val === 'square';
+  }
+
+  /**
+   * Identifies secret-bearing inputs (<input type="password">, CSS -webkit-text-security masked
+   * PIN/SSN fields, and password/CVV autocomplete fields) so plaintext characters are never
+   * broadcast via bubbling KeyboardEvents or InputEvent.data.
+   */
+  function isSensitiveInput(el) {
+    try {
+      if (!isHTMLInputElement(el)) return false;
+      if (getInputType(el) === 'password') return true;
+      const acRaw = getAttribute ? getAttribute(el, 'autocomplete') : null;
+      if (typeof acRaw === 'string' && acRaw.length > 0) {
+        const ac = strToLowerCase(acRaw);
+        if (
+          strIncludes(ac, 'current-password') ||
+          strIncludes(ac, 'new-password') ||
+          strIncludes(ac, 'cc-csc')
+        ) {
+          return true;
+        }
+      }
+      const inlineMask = strToLowerCase(getStyleProp(el, '-webkit-text-security'));
+      if (isTextSecurityMask(inlineMask)) return true;
+      if (getComputedStyle && styleGetPropertyValue) {
+        const cs = getComputedStyle(el);
+        if (cs) {
+          const compMask = strToLowerCase(
+            String(styleGetPropertyValue(cs, '-webkit-text-security') || '')
+          );
+          if (isTextSecurityMask(compMask)) return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function setInputType(el, val) {
+    try {
+      if (isHTMLInputElement(el) && inputTypePropSet) {
+        inputTypePropSet(el, val);
+      }
+    } catch (_) {}
+  }
+
   function getMaxLength(el) {
     try {
       if (isHTMLInputElement(el) && inputMaxLengthGet) {
@@ -341,6 +475,95 @@ export function captureNatives() {
       }
     } catch (_) {}
     return Infinity;
+  }
+
+  function restoreMaxLength(el, hadAttr, attrVal) {
+    try {
+      if (!isElement(el)) return;
+      if (!hadAttr) {
+        removeAttribute(el, 'maxlength');
+      } else if (attrVal !== null) {
+        setAttribute(el, 'maxlength', attrVal);
+      } else if (isHTMLInputElement(el) && inputMaxLengthSet) {
+        inputMaxLengthSet(el, -1);
+      } else if (isHTMLTextAreaElement(el) && textAreaMaxLengthSet) {
+        textAreaMaxLengthSet(el, -1);
+      }
+    } catch (_) {}
+  }
+
+  function isFieldSetDisabled(el) {
+    try {
+      return isHTMLFieldSetElement(el) && Boolean(fieldsetDisabledGet(el));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function setFieldSetDisabled(el, val) {
+    try {
+      if (isHTMLFieldSetElement(el) && fieldsetDisabledSet) {
+        fieldsetDisabledSet(el, val);
+        if (!val) removeAttribute(el, 'disabled');
+      }
+    } catch (_) {}
+  }
+
+  function isInert(el) {
+    try {
+      return isHTMLElement(el) && htmlInertGet ? Boolean(htmlInertGet(el)) : false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function setInert(el, val) {
+    try {
+      if (isHTMLElement(el) && htmlInertSet) {
+        htmlInertSet(el, val);
+        if (!val) removeAttribute(el, 'inert');
+      }
+    } catch (_) {}
+  }
+
+  function getParentNode(node) {
+    try {
+      return node && rawGetParentNode ? rawGetParentNode(node) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getRootNode(node) {
+    try {
+      return node && rawGetRootNode ? rawGetRootNode(node) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getStyleProp(el, prop) {
+    try {
+      if (isHTMLElement(el) && rawGetStyle && styleGetPropertyValue) {
+        const st = rawGetStyle(el);
+        return st ? String(styleGetPropertyValue(st, prop) || '') : '';
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function setStyleProp(el, prop, val) {
+    try {
+      if (isHTMLElement(el) && rawGetStyle) {
+        const st = rawGetStyle(el);
+        if (!st) return;
+        if (!val && styleRemoveProperty) {
+          styleRemoveProperty(st, prop);
+        } else if (styleSetProperty) {
+          styleSetProperty(st, prop, val);
+        }
+      }
+    } catch (_) {}
   }
 
   function getIsContentEditable(el) {
@@ -438,9 +661,15 @@ export function captureNatives() {
     }
   }
 
-  function getSelectionAnchorNode(doc) {
+  function getSelectionAnchorNode(root) {
     try {
-      const sel = getDocSelection ? getDocSelection(doc || document) : null;
+      const target = root || document;
+      let sel = null;
+      if (isShadowRoot(target)) {
+        sel = getSrSelection ? getSrSelection(target) : null;
+      } else if (isDocument(target)) {
+        sel = getDocSelection ? getDocSelection(target) : null;
+      }
       return sel && rawGetSelectionAnchorNode ? rawGetSelectionAnchorNode(sel) : null;
     } catch (_) {
       return null;
@@ -454,6 +683,24 @@ export function captureNatives() {
     } catch (_) {
       return '';
     }
+  }
+
+  function collapseSelectionToEnd(target) {
+    try {
+      if (!target || !selectionSelectAllChildren || !selectionCollapseToEnd) return;
+      const root = getRootNode(target);
+      let sel = null;
+      if (isShadowRoot(root) && getSrSelection) {
+        sel = getSrSelection(root);
+      }
+      if (!sel && getDocSelection) {
+        sel = getDocSelection(document);
+      }
+      if (sel) {
+        selectionSelectAllChildren(sel, target);
+        selectionCollapseToEnd(sel);
+      }
+    } catch (_) {}
   }
 
   function getRealInputType(e) {
@@ -516,14 +763,19 @@ export function captureNatives() {
     return { start: null, end: null };
   }
 
-  function safeSetCaret(target, pos) {
+  function safeSetSelection(target, start, end) {
     try {
+      if (typeof start !== 'number' || typeof end !== 'number') return;
       if (isHTMLInputElement(target) && inputSetSelRange) {
-        inputSetSelRange(target, pos, pos);
+        inputSetSelRange(target, start, end);
       } else if (isHTMLTextAreaElement(target) && textAreaSetSelRange) {
-        textAreaSetSelRange(target, pos, pos);
+        textAreaSetSelRange(target, start, end);
       }
     } catch (_) {}
+  }
+
+  function safeSetCaret(target, pos) {
+    safeSetSelection(target, pos, pos);
   }
 
   function getNativeOnHandler(node, eventType) {
@@ -559,6 +811,8 @@ export function captureNatives() {
     setEventReturnValue,
     inputTypeDesc,
     rawGetInputEventType,
+    inputDataDesc,
+    rawGetInputData,
     getInputData,
     getKey,
     getCode,
@@ -569,28 +823,46 @@ export function captureNatives() {
     getRepeat,
     getKeyCode,
     getWhich,
+    getMouseButton,
+    clipboardWriteText,
+    clipboardWrite,
     attachShadow,
     getShadowRoot,
     getAttribute,
+    setAttribute,
     hasAttribute,
     removeAttribute,
     focus,
     execCommand,
+    docOpen,
     containsNode,
     isHTMLInputElement,
     isHTMLTextAreaElement,
+    isHTMLFieldSetElement,
     isHTMLElement,
     isElement,
     isShadowRoot,
     isDocument,
     getNativeValue,
+    getDefaultValue,
     setNativeValue,
     isReadOnly,
     setReadOnly,
     isDisabled,
     setDisabled,
+    isFieldSetDisabled,
+    setFieldSetDisabled,
+    isInert,
+    setInert,
+    getParentNode,
+    getRootNode,
+    getStyleProp,
+    setStyleProp,
     getInputType,
+    isSensitiveInput,
+    setInputType,
     getMaxLength,
+    restoreMaxLength,
     getIsContentEditable,
     getTagName,
     getTabIndex,
@@ -603,10 +875,12 @@ export function captureNatives() {
     getActiveElement,
     getSelectionAnchorNode,
     getSelectionText,
+    collapseSelectionToEnd,
     getRealInputType,
     readClipboardText,
     clipboardHasHtml,
     safeGetSelection,
+    safeSetSelection,
     safeSetCaret,
     getNativeOnHandler,
   });

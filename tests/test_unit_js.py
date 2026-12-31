@@ -121,6 +121,10 @@ def test_unit_patterns_normalization_validation_and_matching(js_unit_page):
                 tooLong: normalizeRulePattern('https://example.com/' + 'a'.repeat(520)),
                 longLabelBad: normalizeRulePattern('https://' + 'a'.repeat(64) + '.com/*'),
                 pseudoIpBad: normalizeRulePattern('https://1.2.3.4.5/*'),
+                wildcardIpBad: normalizeRulePattern('*.127.0.0.1'),
+                octalIpBad: normalizeRulePattern('http://0177.0.0.1/*'),
+                leadingZeroIpBad: normalizeRulePattern('http://127.0.0.01/*'),
+                canonicalIpOk: normalizeRulePattern('http://127.0.0.1/*'),
                 defHttp: defaultRuleForUrl('https://Portal.Bank.com:8443/login?x=1'),
                 defChrome: defaultRuleForUrl('chrome://extensions'),
                 defIpv6: defaultRuleForUrl('http://[::1]:8765/'),
@@ -154,8 +158,12 @@ def test_unit_patterns_normalization_validation_and_matching(js_unit_page):
         "tooLong",
         "longLabelBad",
         "pseudoIpBad",
+        "wildcardIpBad",
+        "octalIpBad",
+        "leadingZeroIpBad",
     ):
         assert res[bad]["ok"] is False, f"Expected {bad} to fail: {res[bad]}"
+    assert res["canonicalIpOk"] == {"ok": True, "pattern": "http://127.0.0.1/*"}
     assert res["defHttp"] == "https://portal.bank.com/*"
     assert res["defChrome"] is None
     assert res["defIpv6"] is None
@@ -241,7 +249,12 @@ def test_unit_rule_model_sanitization_budgets_and_diffing(js_unit_page):
 def test_unit_url_utils_sanitize_format_and_query(js_unit_page):
     res = js_unit_page.evaluate(
         """() => {
-            const { originFromUrl, getEffectiveUrlForMatching } = window.__unit.urlUtils;
+            const {
+                originFromUrl,
+                getEffectiveUrlForMatching,
+                sanitizeUrlForStorage,
+                stripUrlCredentialsAndFragment,
+            } = window.__unit.urlUtils;
             const { sanitizeTag } = window.__unit.sanitize;
             const { formatRelativeTime, getRuleUsageBadge } = window.__unit.format;
             const { filterAndSortRules, evaluateUrlCollisions } = window.__unit.ruleQuery;
@@ -258,9 +271,17 @@ def test_unit_url_utils_sanitize_format_and_query(js_unit_page):
                 originOk: originFromUrl('https://bank.example:8443/path'),
                 originChrome: originFromUrl('chrome://settings'),
                 blobOther: getEffectiveUrlForMatching('blob:https://widget.example/123', 'https://bank.example/', 'https://widget.example'),
+                sandboxedBlob: getEffectiveUrlForMatching('blob:https://bank.example/123', 'https://bank.example/', 'null'),
+                sandboxedHttp: getEffectiveUrlForMatching('https://bank.example/attachment.html', 'https://bank.example/', 'null'),
+                fileNullOrigin: getEffectiveUrlForMatching('file:///Users/alice/form.html', 'file:///Users/alice/form.html', 'null'),
+                subframeAboutNoOrigin: getEffectiveUrlForMatching('about:blank', 'https://bank.example/', '', false),
+                topAboutNoOrigin: getEffectiveUrlForMatching('about:blank', 'https://bank.example/', '', true),
                 sandboxedSrcdoc: getEffectiveUrlForMatching('about:srcdoc', 'https://bank.example/', 'null'),
                 sameOriginSrcdoc: getEffectiveUrlForMatching('about:srcdoc', 'https://bank.example/', 'https://bank.example'),
                 dataOpaque: getEffectiveUrlForMatching('data:text/html,hi', 'https://bank.example/', 'null'),
+                sanitizedBankUrl: sanitizeUrlForStorage('https://user:pass@mybank.gov/transfer?oauth_code=SECRET&ssn=123#access_token=JWT'),
+                sanitizedFileUrl: sanitizeUrlForStorage('file:///C:/Users/Alice/Tax2026_SSN.html?x=1#frag'),
+                strippedIpcUrl: stripUrlCredentialsAndFragment('https://user:pass@mybank.gov/transfer?form=1040#access_token=JWT'),
                 tagValid: sanitizeTag('textarea'),
                 tagInvalid: sanitizeTag('<script>'),
                 relNever: formatRelativeTime(null),
@@ -274,9 +295,17 @@ def test_unit_url_utils_sanitize_format_and_query(js_unit_page):
     assert res["originOk"] == "https://bank.example:8443"
     assert res["originChrome"] == ""
     assert res["blobOther"] == "https://widget.example/"
+    assert res["sandboxedBlob"] == ""
+    assert res["sandboxedHttp"] == ""
+    assert res["fileNullOrigin"] == "file:///Users/alice/form.html"
+    assert res["subframeAboutNoOrigin"] == ""
+    assert res["topAboutNoOrigin"] == "https://bank.example/"
     assert res["sandboxedSrcdoc"] == ""
     assert res["sameOriginSrcdoc"] == "https://bank.example/"
     assert res["dataOpaque"] == ""
+    assert res["sanitizedBankUrl"] == "https://mybank.gov/transfer"
+    assert res["sanitizedFileUrl"] == "file:///"
+    assert res["strippedIpcUrl"] == "https://mybank.gov/transfer?form=1040"
     assert res["tagValid"] == "TEXTAREA"
     assert res["tagInvalid"] == "INPUT"
     assert res["relNever"] == "Never"

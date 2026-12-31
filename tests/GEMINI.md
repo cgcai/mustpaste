@@ -7,10 +7,11 @@ MustPaste uses a balanced, multi-layer automated test pyramid powered by `pytest
 - `test_repo_invariants.py` — Build-drift check (`scripts/build.py --check`), version sync (`pyproject.toml` == `manifest.json`), `esbuild` SHA-256 verification, static security invariants, and `ruff` lint check.
 - `test_baseline_blocks.py` — Proves all 29 traps (`T01`–`T24b`) genuinely block real paste without MustPaste.
 - `test_mustpaste_unblocks.py` — Proves MustPaste defeats all 29 traps when opted in.
+- `test_adversarial_traps.py` — Proves 29 advanced adversarial traps (`A01`–`A29`) block in baseline Chromium and are defeated by MustPaste.
 - `test_no_regressions.py` — Proves normal typing, shortcuts, phone formatters, form events, cursor paste, and non-form paste remain intact.
 - `test_opt_in_zero_injection.py` — Proves zero script registration on default install and true zero JS/CSS injection on non-matching hosts (`127.0.0.2`).
 - `test_popup_and_settings.py` & `test_dashboard.py` — End-to-end UI, collision detection, keyboard UX, and CRUD flows.
-- `test_sec_content_main.py`, `test_sec_bridge_router.py`, `test_sec_import_patterns.py` — Isolated security hardening & storage concurrency suites.
+- `test_sec_content_main.py`, `test_sec_bridge_router.py`, `test_sec_import_patterns.py`, `test_sec_cross_origin_campaign.py` — Isolated security hardening, banking/cross-origin isolation, & storage concurrency suites.
 - `test_upgrade_preservation.py` — v0/v1→v2 migrations, rolling backups, `chrome.storage.sync` recovery, and Export/Import.
 
 ## Ground Rules for Agents

@@ -1,6 +1,6 @@
 # MustPaste
 
-**MustPaste** is an **opt-in** Manifest V3 Chrome extension that prevents websites matching your rules from blocking paste (`Ctrl+V`, `Cmd+V`, `Ctrl+Shift+V`, `Shift+Insert`, right-click Paste, and Edit → Paste) in web forms, paired with a comprehensive interactive + automated Playwright/Chromium validation suite covering **29 paste-blocking traps**, **6 non-interference regression checks**, **zero-injection opt-in guarantees**, **15 security hardening tests**, and **upgrade/data-preservation tests**.
+**MustPaste** is an **opt-in** Manifest V3 Chrome extension that prevents websites matching your rules from blocking paste (`Ctrl+V`, `Cmd+V`, `Ctrl+Shift+V`, `Shift+Insert`, right-click Paste, and Edit → Paste) in web forms, paired with a comprehensive interactive + automated Playwright/Chromium validation suite covering **58 paste-blocking traps** (29 core + 29 adversarial), **6 non-interference regression checks**, **zero-injection opt-in guarantees**, **banking/cross-origin security hardening suites**, and **upgrade/data-preservation tests**.
 
 ---
 
@@ -10,7 +10,7 @@
 - **Site-Scoped Popup with Collision Visibility**: Shows only rules matching the active tab (including disabled matches and an **`N overlapping`** badge when multiple wildcard rules collide), per-rule usage chips, inline edit/delete, and a direct button to open the Rules Dashboard.
 - **Full-Page Rules Dashboard (`dashboard.html` / Options)**: Manage large rule lists with summary KPIs, live search (pattern + notes), status & usage filters (`Used`, `Matched Only`, `Unused`), 7 sort modes, a **URL Collision Tester**, inline editing that preserves stats, and **JSON Export / Import** (Merge or Replace).
 - **Update-Safe User Data Preservation**: Versioned storage schema (`schemaVersion: 2`), monotonic non-destructive migrations with rolling pre-migration backups (`storageBackups`), chunked `chrome.storage.sync` mirror with automatic rehydration after local storage wipes, and stable build output path (`extension/`) so Chrome keeps the same Extension ID on reload.
-- **Defeats 29 known paste-blocking techniques** on opted-in sites while preserving normal typing, other shortcuts (`Ctrl+A`/`C`/`X`/`Z`/`S`), phone/card formatters, form events, mid-string cursor paste, and global non-form `document.body` paste.
+- **Defeats 58 known & adversarial paste-blocking techniques** on opted-in sites while preserving normal typing, other shortcuts (`Ctrl+A`/`C`/`X`/`Z`/`S`), phone/card formatters, form events, mid-string cursor paste, and global non-form `document.body` paste.
 
 ---
 
@@ -114,7 +114,9 @@ uv run python scripts/build.py
 uv run pytest -v
 ```
 
-The automated suite launches real Chromium (`channel="chromium"`) against the **minified production build** and runs **107 tests** across 12 modules:
+The automated suite launches real Chromium (`channel="chromium"`) against the **minified production build** and runs **121 tests** across 14 modules:
+- **`tests/test_adversarial_traps.py`** (6 multi-trap baseline + unblock suites): Proves 29 advanced adversarial paste-blocking traps (`A01`–`A29`: modifier decoy focus/fieldset/maxlength/inert/type/visibility/usermodify, right-click `mousedown`, legacy `textInput`, clipboard wiping, 150ms debounced & multi-rAF validators, typing-cadence speed gates, partial/whitespace/form-reset reversions, Shadow DOM `contenteditable`, modifier `keyup` clearers, password `keydown` gates, `InputEvent.data` fingerprinting, and `document.open()` iframes) block without MustPaste and are defeated with MustPaste.
+- **`tests/test_sec_cross_origin_campaign.py`** (8 tests): Banking/government cross-origin isolation & hardening tests (`SEC-01`–`SEC-12`) covering opaque sandboxed `http`/`blob`/`data` zero-footprint bailout, `TRUSTED_CONTEXTS`-only `chrome.storage` lockdown + live push config refresh, URL query/fragment secret redaction & cross-origin navigation state wipe, dynamic handshake anti-hijack/anti-sniff, password-to-text downgrade & `-webkit-text-security` confidentiality, Popup cross-origin TOCTOU rejection, WebIDL receiver brand checks, outside-click fallback cancellation, and sync rehydration sanitization.
 - **`tests/test_unit_js.py`** (5 test groups): Fast (<1s) pure JS unit tests for `patterns.js`, `rule-model.js`, `url-utils.js`, `sanitize.js`, `format.js`, `rule-query.js`, `text-utils.js`, `sync-mirror.js`, and `dom.js`.
 - **`tests/test_repo_invariants.py`** (5 tests): Enforces zero build drift (`scripts/build.py --check`), version sync (`pyproject.toml` == `manifest.json`), `esbuild` SHA-256 verification, static security invariants, open-source repo hygiene, and `ruff` lint compliance.
 - **`tests/test_baseline_blocks.py`** (30 tests): Proves all 29 traps (`T01`–`T24b`) genuinely block real `Control+v` / `Shift+Insert` paste without MustPaste.

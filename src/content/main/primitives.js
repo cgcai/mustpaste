@@ -38,6 +38,9 @@ export function capturePrimitives() {
   const SetCtor = Set;
   const setHas = uncurry(Set.prototype.has);
   const setAdd = uncurry(Set.prototype.add);
+  const setDelete = uncurry(Set.prototype.delete);
+  const setClear = uncurry(Set.prototype.clear);
+  const setForEach = uncurry(Set.prototype.forEach);
   const strSlice = uncurry(String.prototype.slice);
   const strTrim = uncurry(String.prototype.trim);
   const strToLowerCase = uncurry(String.prototype.toLowerCase);
@@ -49,6 +52,7 @@ export function capturePrimitives() {
   const arrJoin = uncurry(Array.prototype.join);
   const mathMax = Math.max;
   const mathMin = Math.min;
+  const mathCeil = Math.ceil;
 
   // MessagePort
   const portPostMessage =
@@ -70,6 +74,30 @@ export function capturePrimitives() {
   const InputEventCtor = window.InputEvent;
   const KeyboardEventCtor = window.KeyboardEvent;
   const PromiseCtor = window.Promise;
+  const promiseResolve = fnBind.call(Promise.resolve, Promise);
+  const getComputedStyle =
+    typeof window.getComputedStyle === 'function'
+      ? fnBind.call(window.getComputedStyle, window)
+      : null;
+  const nativeClipboard = (() => {
+    try {
+      return window.navigator ? window.navigator.clipboard || null : null;
+    } catch (_) {
+      return null;
+    }
+  })();
+  const isOpaqueRestrictedFrame = (() => {
+    try {
+      const winOrigin = typeof window.origin === 'string' ? window.origin : '';
+      const locProto =
+        window.location && typeof window.location.protocol === 'string'
+          ? window.location.protocol
+          : '';
+      return (winOrigin === 'null' && locProto !== 'file:') || locProto === 'data:';
+    } catch (_) {
+      return true;
+    }
+  })();
 
   return Object.freeze({
     uncurry,
@@ -89,6 +117,9 @@ export function capturePrimitives() {
     SetCtor,
     setHas,
     setAdd,
+    setDelete,
+    setClear,
+    setForEach,
     strSlice,
     strTrim,
     strToLowerCase,
@@ -100,6 +131,7 @@ export function capturePrimitives() {
     arrJoin,
     mathMax,
     mathMin,
+    mathCeil,
     portPostMessage,
     portSetOnMessage,
     setTimeout,
@@ -111,5 +143,9 @@ export function capturePrimitives() {
     InputEventCtor,
     KeyboardEventCtor,
     PromiseCtor,
+    promiseResolve,
+    getComputedStyle,
+    nativeClipboard,
+    isOpaqueRestrictedFrame,
   });
 }

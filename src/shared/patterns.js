@@ -7,14 +7,23 @@ const ALL_DIGITS_RE = /^\d+$/;
 const MAX_PATTERN_CACHE_ENTRIES = 4096;
 const compiledPatternCache = new Map();
 
+const CANONICAL_IPV4_OCTET_RE = /^(?:0|[1-9]\d{0,2})$/;
+
+function isCanonicalIpv4(host) {
+  if (!IPV4_RE.test(host)) return false;
+  return host.split('.').every((oct) => {
+    if (!CANONICAL_IPV4_OCTET_RE.test(oct)) return false;
+    const n = Number(oct);
+    return n >= 0 && n <= 255;
+  });
+}
+
 function isValidHostname(host) {
   if (!host || host.length > 253 || /\s/.test(host)) return false;
   if (host.includes('*')) return false;
   if (IPV4_RE.test(host)) {
-    return host.split('.').every((oct) => {
-      const n = Number(oct);
-      return n >= 0 && n <= 255;
-    });
+    // Reject non-canonical leading-zero octets (e.g. 0177.0.0.1) to prevent GURL octal host confusion
+    return isCanonicalIpv4(host);
   }
   const labels = host.split('.');
   if (labels.some((label) => !label || label.length > 63 || !HOST_LABEL_RE.test(label))) {
@@ -30,7 +39,10 @@ function isValidHostname(host) {
 function isValidMatchHost(host) {
   if (host === '*') return true;
   if (host.startsWith('*.')) {
-    return isValidHostname(host.slice(2));
+    const base = host.slice(2);
+    // Chrome match patterns forbid subdomain wildcards on IPv4 literals (e.g. *://*.127.0.0.1/*)
+    if (IPV4_RE.test(base)) return false;
+    return isValidHostname(base);
   }
   return isValidHostname(host);
 }

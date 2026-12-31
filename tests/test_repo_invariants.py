@@ -98,7 +98,14 @@ def test_static_security_invariants():
         code = _strip_js_comments(js_file.read_text(encoding="utf-8"))
         assert "data-mp-k" not in code, f"DOM-attribute nonce leaked back into {js_file.relative_to(ROOT_DIR)}"
 
-    # 7. Core open-source engineering docs & CI workflow present
+    # 7. Zero chrome.storage access in renderer ISOLATED bridge (TRUSTED_CONTEXTS isolation)
+    for js_file in (SRC_DIR / "content" / "bridge").rglob("*.js"):
+        code = _strip_js_comments(js_file.read_text(encoding="utf-8"))
+        assert "chrome.storage" not in code, (
+            f"Renderer bridge script must not access chrome.storage: {js_file.relative_to(ROOT_DIR)}"
+        )
+
+    # 8. Core open-source engineering docs & CI workflow present
     for rel in ("README.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md", ".github/workflows/ci.yml"):
         assert (ROOT_DIR / rel).is_file(), f"Expected repository file missing: {rel}"
 

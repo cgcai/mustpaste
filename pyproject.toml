@@ -1,6 +1,6 @@
 [project]
 name = "mustpaste"
-version = "1.3.2"
+version = "1.4.0"
 description = "Chrome extension that prevents websites from blocking paste in web forms, plus a comprehensive validation suite."
 requires-python = ">=3.11"
 dependencies = []

@@ -164,13 +164,25 @@ def open_suite_page(
     url: str | None = None,
 ) -> Page:
     page = context.new_page()
-    page.goto(url or server.index_url, wait_until="load")
-    page.frame_locator("#frame-cross-origin").locator("#t23c").wait_for(state="visible", timeout=10000)
-    page.frame_locator("#frame-same-origin").locator("#t23a").wait_for(state="visible", timeout=10000)
-    page.frame_locator("#frame-srcdoc").locator("#t23b").wait_for(state="visible", timeout=10000)
-    page.frame_locator("#frame-tampered").locator("#t24b").wait_for(state="visible", timeout=10000)
-    page.wait_for_timeout(120)
-    return page
+    try:
+        page.goto(url or server.index_url, wait_until="load")
+        page.frame_locator("#frame-cross-origin").locator("#t23c").wait_for(
+            state="visible", timeout=10000
+        )
+        page.frame_locator("#frame-same-origin").locator("#t23a").wait_for(
+            state="visible", timeout=10000
+        )
+        page.frame_locator("#frame-srcdoc").locator("#t23b").wait_for(
+            state="visible", timeout=10000
+        )
+        page.frame_locator("#frame-tampered").locator("#t24b").wait_for(
+            state="visible", timeout=10000
+        )
+        page.wait_for_timeout(120)
+        return page
+    except BaseException:
+        page.close()
+        raise
 
 
 def copy_to_clipboard(page: Page, text: str) -> None:

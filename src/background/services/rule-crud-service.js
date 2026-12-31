@@ -6,6 +6,11 @@ import {
   generateUniqueRuleId,
   normalizeRuleRecord,
 } from '../../shared/rule-model.js';
+import { originFromUrl } from '../../shared/url-utils.js';
+
+function isValidTabId(id) {
+  return Number.isInteger(id) && id >= 0;
+}
 
 export function createRuleCrudService({
   rulesStore,
@@ -81,7 +86,7 @@ export function createRuleCrudService({
     }
 
     await scriptRegistrar.syncRegisteredContentScripts();
-    if (typeof msg.tabId === 'number' && msg.tabId >= 0) {
+    if (isValidTabId(msg.tabId)) {
       await scriptRegistrar.injectIntoMatchingTab(msg.tabId);
     }
     await badgeController.refreshAllBadges();
@@ -131,7 +136,7 @@ export function createRuleCrudService({
     }
 
     await scriptRegistrar.syncRegisteredContentScripts();
-    if (typeof msg.tabId === 'number' && msg.tabId >= 0 && outcome.rule.enabled) {
+    if (isValidTabId(msg.tabId) && outcome.rule.enabled) {
       await scriptRegistrar.injectIntoMatchingTab(msg.tabId);
     }
     await badgeController.refreshAllBadges();
@@ -163,7 +168,7 @@ export function createRuleCrudService({
 
     if (outcome.changed) {
       await scriptRegistrar.syncRegisteredContentScripts();
-      if (nextEnabled && typeof msg.tabId === 'number' && msg.tabId >= 0) {
+      if (nextEnabled && isValidTabId(msg.tabId)) {
         await scriptRegistrar.injectIntoMatchingTab(msg.tabId);
       }
       await badgeController.refreshAllBadges();
@@ -186,11 +191,18 @@ export function createRuleCrudService({
   }
 
   async function enableMatchingForTab(msg) {
-    const liveTabUrl =
-      typeof msg.tabId === 'number' && msg.tabId >= 0
-        ? await tabStatsStore.getTabUrl(msg.tabId)
-        : '';
-    const targetUrl = liveTabUrl || String(msg.url || '');
+    const hasTabId = isValidTabId(msg.tabId);
+    const liveTabUrl = hasTabId ? await tabStatsStore.getTabUrl(msg.tabId) : '';
+    const claimedUrl = typeof msg.url === 'string' ? msg.url : '';
+    // SEC-06 Fix: Reject cross-origin UI-to-background TOCTOU if the tab navigated to a new
+    // origin after the Popup rendered so we never silently opt in an unintended site.
+    if (liveTabUrl && claimedUrl && originFromUrl(liveTabUrl) !== originFromUrl(claimedUrl)) {
+      return {
+        ok: false,
+        error: 'Tab navigated to a different site. Reopen MustPaste and try again.',
+      };
+    }
+    const targetUrl = liveTabUrl || claimedUrl;
     const outcome = await rulesStore.mutateRules((rules) => {
       const allMatching = findAllMatchingRules(targetUrl, rules);
       if (allMatching.length > 0) {
@@ -229,7 +241,7 @@ export function createRuleCrudService({
     }
 
     await scriptRegistrar.syncRegisteredContentScripts();
-    if (typeof msg.tabId === 'number' && msg.tabId >= 0) {
+    if (hasTabId) {
       await scriptRegistrar.injectIntoMatchingTab(msg.tabId);
     }
     await badgeController.refreshAllBadges();
@@ -237,11 +249,16 @@ export function createRuleCrudService({
   }
 
   async function disableForTab(msg) {
-    const liveTabUrl =
-      typeof msg.tabId === 'number' && msg.tabId >= 0
-        ? await tabStatsStore.getTabUrl(msg.tabId)
-        : '';
-    const targetUrl = liveTabUrl || String(msg.url || '');
+    const hasTabId = isValidTabId(msg.tabId);
+    const liveTabUrl = hasTabId ? await tabStatsStore.getTabUrl(msg.tabId) : '';
+    const claimedUrl = typeof msg.url === 'string' ? msg.url : '';
+    if (liveTabUrl && claimedUrl && originFromUrl(liveTabUrl) !== originFromUrl(claimedUrl)) {
+      return {
+        ok: false,
+        error: 'Tab navigated to a different site. Reopen MustPaste and try again.',
+      };
+    }
+    const targetUrl = liveTabUrl || claimedUrl;
     const outcome = await rulesStore.mutateRules((rules) => {
       const matchingIds = new Set(findMatchingRules(targetUrl, rules).map((r) => r.id));
       if (matchingIds.size === 0) {
@@ -278,7 +295,7 @@ export function createRuleCrudService({
   }
 
   async function resetTabStats(msg) {
-    const targetTabId = typeof msg.tabId === 'number' ? msg.tabId : null;
+    const targetTabId = isValidTabId(msg.tabId) ? msg.tabId : null;
     if (targetTabId !== null) {
       await tabStatsStore.resetTabState(targetTabId);
       await badgeController.updateBadge(targetTabId);

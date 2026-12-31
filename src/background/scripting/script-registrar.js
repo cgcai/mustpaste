@@ -1,4 +1,4 @@
-import { SCRIPT_IDS } from '../../shared/constants.js';
+import { MSG, SCRIPT_IDS } from '../../shared/constants.js';
 import { findMatchingRules } from '../../shared/rule-model.js';
 
 const EXPECTED_INJECT_ERROR_RE =
@@ -58,6 +58,19 @@ function scriptConfigMatches(existingScript, desiredScript) {
 export function createScriptRegistrar(rulesStore) {
   let syncChain = Promise.resolve();
 
+  async function notifyTabsConfigChanged() {
+    try {
+      const tabs = await chrome.tabs.query({});
+      await Promise.all(
+        tabs
+          .filter((t) => Number.isInteger(t.id) && t.id >= 0)
+          .map((t) =>
+            chrome.tabs.sendMessage(t.id, { type: MSG.REFRESH_CONFIG }).catch(() => {})
+          )
+      );
+    } catch (_) {}
+  }
+
   async function doSync() {
     const settings = await rulesStore.getSettings();
     const activePatterns = settings.globalEnabled
@@ -80,6 +93,7 @@ export function createScriptRegistrar(rulesStore) {
       if (existingIds.length > 0) {
         await chrome.scripting.unregisterContentScripts({ ids: existingIds });
       }
+      await notifyTabsConfigChanged();
       return;
     }
 
@@ -92,11 +106,13 @@ export function createScriptRegistrar(rulesStore) {
         return cur ? scriptConfigMatches(cur, d) : false;
       })
     ) {
+      await notifyTabsConfigChanged();
       return;
     }
 
     if (hasExactPair && typeof chrome.scripting.updateContentScripts === 'function') {
       await chrome.scripting.updateContentScripts(desired);
+      await notifyTabsConfigChanged();
       return;
     }
 
@@ -104,6 +120,7 @@ export function createScriptRegistrar(rulesStore) {
       await chrome.scripting.unregisterContentScripts({ ids: existingIds });
     }
     await chrome.scripting.registerContentScripts(desired);
+    await notifyTabsConfigChanged();
   }
 
   function syncRegisteredContentScripts() {
@@ -114,7 +131,7 @@ export function createScriptRegistrar(rulesStore) {
   }
 
   async function injectIntoMatchingTab(tabId) {
-    if (typeof tabId !== 'number' || tabId < 0) return;
+    if (!Number.isInteger(tabId) || tabId < 0) return;
     const settings = await rulesStore.getSettings();
     if (!settings.globalEnabled) return;
 
@@ -135,6 +152,11 @@ export function createScriptRegistrar(rulesStore) {
         target: { tabId, frameIds: [0] },
         world: 'ISOLATED',
         func: () => {
+          const orig = typeof window.origin === 'string' ? window.origin : '';
+          const proto = (window.location && window.location.protocol) || '';
+          if ((orig === 'null' && proto !== 'file:') || proto === 'data:') {
+            return { alreadyInstalled: true, url: '' };
+          }
           if (window.__mustPasteBridgeInstalled || window.__mustPasteInjecting) {
             return { alreadyInstalled: true, url: '' };
           }

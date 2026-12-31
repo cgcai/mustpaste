@@ -2,6 +2,20 @@ import { STORAGE_KEYS } from '../shared/constants.js';
 import { didActiveRuleDefinitionsChange } from '../shared/rule-model.js';
 import { createRouterMessageHandler } from './wiring.js';
 
+// SEC-02 Fix: Lock all extension storage areas to TRUSTED_CONTEXTS only so untrusted
+// or compromised web renderer processes running content scripts cannot read banking/gov
+// rule lists or tamper with stored rules.
+function restrictStorageToTrustedContexts() {
+  for (const areaName of ['local', 'sync', 'session']) {
+    const area = chrome.storage && chrome.storage[areaName];
+    if (area && typeof area.setAccessLevel === 'function') {
+      area.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
+    }
+  }
+}
+
+restrictStorageToTrustedContexts();
+
 const {
   rulesStore,
   tabStatsStore,
@@ -12,6 +26,7 @@ const {
 } = createRouterMessageHandler();
 
 chrome.runtime.onInstalled.addListener(async (details) => {
+  restrictStorageToTrustedContexts();
   const reason = (details && details.reason) || 'install';
   await rulesStore.resetInitForMigration(reason);
   await scriptRegistrar.syncRegisteredContentScripts().catch((err) => {
@@ -21,6 +36,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  restrictStorageToTrustedContexts();
   await rulesStore.ensureInitialized('startup');
   await scriptRegistrar.syncRegisteredContentScripts().catch((err) => {
     console.error('[MustPaste] Sync failed on startup:', err);
@@ -61,7 +77,20 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.url || changeInfo.status === 'loading') {
+  if (changeInfo.url) {
+    // SEC-03 Fix: Wipe stale cross-origin tab state & sensitive URLs when a tab navigates
+    // to another origin (even when the destination is unmatched and runs zero content scripts).
+    tabStatsStore
+      .clearIfOriginChanged(tabId, changeInfo.url)
+      .then((cleared) => {
+        if (cleared) telemetryService.clearTabRateLimit(tabId);
+      })
+      .finally(() => {
+        badgeController.updateBadge(tabId);
+      });
+    return;
+  }
+  if (changeInfo.status === 'loading') {
     badgeController.updateBadge(tabId);
   }
 });

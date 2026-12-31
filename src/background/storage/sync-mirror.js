@@ -1,5 +1,10 @@
 import { LIMITS, SCHEMA_VERSION, STORAGE_KEYS } from '../../shared/constants.js';
-import { normalizeRuleRecord } from '../../shared/rule-model.js';
+import { normalizeRulePattern } from '../../shared/patterns.js';
+import {
+  normalizeRuleRecord,
+  pickCanonicalRuleFields,
+  stripDangerousKeys,
+} from '../../shared/rule-model.js';
 
 function clampChunkCount(val) {
   return Math.min(LIMITS.MAX_SYNC_ITEMS, Math.floor(Math.max(0, Number(val) || 0)));
@@ -129,13 +134,17 @@ export async function readRulesFromSync() {
     const combined = [];
     for (const key of keys) {
       const chunk = chunkData[key];
-      if (Array.isArray(chunk)) {
-        for (const item of chunk) {
-          if (item && typeof item.pattern === 'string' && item.pattern.trim()) {
-            combined.push(normalizeRuleRecord(item));
-          }
-        }
+      if (!Array.isArray(chunk)) continue;
+      for (const item of chunk) {
+        if (combined.length >= LIMITS.MAX_RULES) break;
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+        if (typeof item.pattern !== 'string' || !item.pattern.trim()) continue;
+        const clean = stripDangerousKeys(pickCanonicalRuleFields(item));
+        const normPat = normalizeRulePattern(clean.pattern);
+        if (!normPat.ok) continue;
+        combined.push(normalizeRuleRecord({ ...clean, pattern: normPat.pattern }));
       }
+      if (combined.length >= LIMITS.MAX_RULES) break;
     }
     return {
       hasData: true,
